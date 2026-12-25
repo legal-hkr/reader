@@ -10,6 +10,9 @@ sealed interface Screen : NavKey {
 
     /** A document opened from the start screen; one from another app has [sh.hnet.reader.ui.reading.ReaderActivity]. */
     @Serializable data class Reading(val address: String) : Screen
+
+    /** The document of a [sh.hnet.reader.ui.reading.ReaderActivity], at the root there. */
+    @Serializable data object Document : Screen
     @Serializable data object Settings : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen

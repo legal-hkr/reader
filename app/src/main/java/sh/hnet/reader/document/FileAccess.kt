@@ -2,12 +2,15 @@ package sh.hnet.reader.document
 
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -16,6 +19,7 @@ import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -23,13 +27,17 @@ import kotlinx.coroutines.withContext
 /** What the app that gives the file says about it; either may be missing. */
 class FileFacts(val name: String?, val size: Long?)
 
-/** Reads the files other apps hand over (SPEC §7.2). Nothing of a document stays on the phone. */
+/** Reads the files other apps hand over (SPEC §7.2), writes copies where the user wants them. Nothing of a document stays with the app, except a copy made for another app, for a day. */
 class FileAccess(private val context: Context) {
     private val directory = File(context.cacheDir, "opening")
+    private val shared = File(context.cacheDir, "share")
 
-    /** At every start of the app: a file left when the process ended between creating it and taking its name away. */
+    /** At every start of the app: old copies made for other apps, and a file left when the process ended between creating it and taking its name away. */
     fun clean() {
         directory.deleteRecursively()
+        // Not the new ones: the system may have started the app only for another one to read its copy
+        val old = System.currentTimeMillis() - SHARED_FOR_MILLIS
+        shared.listFiles()?.forEach { folder -> if ((folder.name.toLongOrNull() ?: 0) !in old..System.currentTimeMillis()) folder.deleteRecursively() }
     }
 
     suspend fun facts(uri: Uri): FileFacts = withContext(Dispatchers.IO) {
@@ -46,13 +54,20 @@ class FileAccess(private val context: Context) {
         } ?: FileFacts(null, null)
     }
 
+    /** The name of the app the file comes from; null when the system doesn't tell. */
+    fun sourceOf(uri: Uri): String? = try {
+        uri.authority?.let { context.packageManager.resolveContentProvider(it, PackageManager.ComponentInfoFlags.of(0)) }?.loadLabel(context.packageManager)?.toString()?.ifBlank { null }
+    } catch (_: Exception) {
+        null
+    }
+
     /**
      * The file, readable at any place in it, as the system's component needs. One that comes only as a stream (some cloud drives and mail apps) is first read whole, with [onProgress] from 0 to 1 when [size] is known: into memory, or above 64 MB into a file that has no name and is gone with its descriptor.
      */
-    suspend fun open(uri: Uri, size: Long?, onProgress: (Float) -> Unit): ParcelFileDescriptor {
-        var file: ParcelFileDescriptor? = null
+    suspend fun open(uri: Uri, size: Long?, onProgress: (Float) -> Unit): DocumentFile {
+        var file: DocumentFile? = null
         try {
-            withContext(Dispatchers.IO) { file = read(uri, size, onProgress) }
+            withContext(Dispatchers.IO) { file = DocumentFile(read(uri, size, onProgress)) }
             return checkNotNull(file)
         } catch (e: CancellationException) {
             // Given up just as it was ready
@@ -61,14 +76,68 @@ class FileAccess(private val context: Context) {
         }
     }
 
-    /** What tells this document from another one (LOGIKA §5): made of its size, its beginning and its end. Doesn't close the file or move its position. */
-    suspend fun fingerprint(file: ParcelFileDescriptor): String = withContext(Dispatchers.IO) {
-        fingerprint(file.statSize) { buffer, at -> Os.pread(file.fileDescriptor, buffer, 0, buffer.size, at) }
+    /** What tells this document from another one (LOGIKA §5): made of its size, its beginning and its end. */
+    suspend fun fingerprint(file: DocumentFile): String = withContext(Dispatchers.IO) { fingerprint(file.size, file::read) }
+
+    /** Writes the document into [target], a file the user has just named. When that fails or is given up, nothing half written stays, unless the user chose a file that was there before. */
+    suspend fun copy(file: DocumentFile, target: Uri, onProgress: (Float) -> Unit): Unit = withContext(Dispatchers.IO) {
+        // The picker lets the user choose the open file itself; writing would empty it before it is read
+        if (holds(target, file)) return@withContext
+        val new = isEmpty(target)
+        try {
+            val output = context.contentResolver.openOutputStream(target, "wt") ?: throw IOException("The provider gave no file")
+            output.use { file.writeTo(it, onProgress) }
+        } catch (e: Exception) {
+            if (new) withContext(NonCancellable) { delete(target) }
+            throw e
+        }
+    }
+
+    /** Whether the document is already there. */
+    private fun holds(target: Uri, file: DocumentFile): Boolean = try {
+        context.contentResolver.openFileDescriptor(target, "r")?.let(::DocumentFile)?.use { there -> there.size > 0 && (there.identity()?.let { it == file.identity() } == true || there.holdsTheSameAs(file)) } == true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Takes away the empty file made for a copy that didn't come about. One that was there before has something in it, and stays. */
+    suspend fun discard(target: Uri): Unit = withContext(Dispatchers.IO) { if (isEmpty(target)) delete(target) }
+
+    private fun delete(target: Uri) {
+        try {
+            DocumentsContract.deleteDocument(context.contentResolver, target)
+        } catch (_: Exception) {
+            // Not every provider deletes; the file stays then
+        }
+    }
+
+    /** False also when that can't be told. */
+    private fun isEmpty(target: Uri): Boolean = try {
+        // A cloud drive may give a pipe, which has no size; then it is what the drive says
+        val size = context.contentResolver.openFileDescriptor(target, "r")?.use { it.statSize }?.takeIf { it >= 0 }
+            ?: context.contentResolver.query(target, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+        size == 0L
+    } catch (_: Exception) {
+        false
+    }
+
+    /** An address of the app's own for another app, when the document's own can't be passed on: a copy under [name], kept for a day. */
+    suspend fun forOtherApps(file: DocumentFile, name: String): Uri = withContext(Dispatchers.IO) {
+        val folder = File(shared, System.currentTimeMillis().toString())
+        if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No place for a temporary file")
+        try {
+            val copy = File(folder, copyName(name))
+            FileOutputStream(copy).use { file.writeTo(it) {} }
+            FileProvider.getUriForFile(context, "${context.packageName}.files", copy)
+        } catch (e: Exception) {
+            folder.deleteRecursively()
+            throw e
+        }
     }
 
     private suspend fun read(uri: Uri, size: Long?, onProgress: (Float) -> Unit): ParcelFileDescriptor {
         // Another app decides what this address is: only a file it gives, never one of the app's own
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw FileNotFoundException("Not a content address")
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw IOException("Not a content address")
         val asset = context.contentResolver.openAssetFileDescriptor(uri, "r") ?: throw FileNotFoundException("The provider gave no file")
         val whole = asset.startOffset == 0L && (asset.declaredLength < 0 || asset.declaredLength == asset.parcelFileDescriptor.statSize)
         if (whole && isSeekable(asset.parcelFileDescriptor)) return asset.parcelFileDescriptor
@@ -144,5 +213,8 @@ class FileAccess(private val context: Context) {
 
     private companion object {
         const val MEMORY_LIMIT = 64L shl 20
+
+        /** Long enough for a mail to be written and sent with it. */
+        const val SHARED_FOR_MILLIS = 24 * 60 * 60 * 1000L
     }
 }

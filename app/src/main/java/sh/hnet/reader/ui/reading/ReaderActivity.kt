@@ -3,6 +3,7 @@ package sh.hnet.reader.ui.reading
 import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import sh.hnet.reader.ReaderApplication
+import sh.hnet.reader.document.DOCUMENT_TYPE
+import sh.hnet.reader.ui.ReaderApp
 import sh.hnet.reader.ui.theme.ReaderTheme
 
 /**
@@ -35,9 +38,15 @@ class ReaderActivity : ComponentActivity() {
             ReaderTheme {
                 val name = model.name
                 LaunchedEffect(name) { if (name != null) setTaskDescription(ActivityManager.TaskDescription.Builder().setLabel(name).build()) }
-                ReadingScreen(model, onClose = ::finish)
+                ReaderApp(model, onClose = ::finish, onOpenOther = ::openOther)
             }
         }
+    }
+
+    /** Another file in place of one that can't be read any more: in an entry of its own, as every document. */
+    private fun openOther(uri: Uri) {
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DOCUMENT_TYPE).setClass(this, ReaderActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        finish()
     }
 
     override fun onNewIntent(intent: Intent) {

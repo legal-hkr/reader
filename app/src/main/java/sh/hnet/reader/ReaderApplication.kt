@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import sh.hnet.reader.data.ReadingPlaces
 import sh.hnet.reader.document.FileAccess
 import sh.hnet.reader.pages.PageEngine
 
@@ -14,6 +15,8 @@ class ReaderApplication : Application() {
     val preferences: Preferences by lazy { Preferences(this) }
 
     val files: FileAccess by lazy { FileAccess(this) }
+
+    val places: ReadingPlaces by lazy { ReadingPlaces(this) }
 
     private val lazyEngine = lazy {
         // A quarter of the memory an app gets on this phone (SPEC §5.1)

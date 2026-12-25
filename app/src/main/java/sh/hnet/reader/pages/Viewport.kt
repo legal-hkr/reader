@@ -5,9 +5,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The view's own measures in pixels. [top] and [bottom] are the room the document always keeps under the top bar and the toolbar, whether they show or not (SPEC §5.1).
+ * The view's own measures in pixels. [top] and [bottom] are the room the document always keeps under the top bar and the toolbar, whether they show or not (SPEC §5.1). [side] is the same at both edges: a page starts between them, clear of the camera, and one that is wider goes on under them, but can always be moved out from there. [page] is a page's width at the zoom of 1: all there is between the sides, except on a tablet (SPEC §10).
  */
-data class Frame(val width: Int, val height: Int, val top: Int, val bottom: Int, val gap: Double)
+data class Frame(val width: Int, val height: Int, val top: Int, val bottom: Int, val gap: Double, val side: Int = 0, val page: Int = width - 2 * side) {
+    /** Between the sides. */
+    val room: Int get() = width - 2 * side
+
+    /** Where a page [wide] pixels wide begins: one that is narrower than the room stands in its middle. */
+    fun start(wide: Double): Double = side + max(0.0, (room - wide) / 2)
+}
 
 /**
  * A place in the document (LOGIKA §2.2), the one true record of where the reader is: the page, the point of it (as fractions of its height and width) that stands at the start of the line under the top bar, and the zoom relative to the width. It survives a turn, another window size and a page above turning out to be higher.
@@ -25,17 +31,16 @@ data class PageRect(val left: Int, val top: Int, val width: Int, val height: Int
 }
 
 /**
- * What of the document the view shows (LOGIKA §2). [y] is the point of the document at the line under the top bar and [x] the one at the start edge, in pixels at this zoom. Doubles: 2000 pages at zoom 8 are some 29 million pixels, more than a Float can count one by one. Always within the document's limits; every change makes a new one.
+ * What of the document the view shows (LOGIKA §2). [y] is the point of the document at the line under the top bar and [x] the one at the start of the room between the sides, in pixels at this zoom. Doubles: 2000 pages at zoom 8 are some 29 million pixels, more than a Float can count one by one. Always within the document's limits; every change makes a new one.
  */
 class Viewport private constructor(val layout: PageLayout, val frame: Frame, val zoom: Double, val x: Double, val y: Double) {
     /** The width of a page in pixels. */
-    private val unit: Double get() = frame.width * zoom
+    private val unit: Double get() = frame.page * zoom
     private val gap: Double get() = frame.gap * zoom
 
     private val contentHeight: Double get() = layout.top(layout.count) * unit + (layout.count - 1) * gap
 
-    /** Pages narrower than the view stand in its middle. */
-    private val margin: Double get() = max(0.0, (frame.width - unit) / 2)
+    private val margin: Double get() = frame.start(unit)
 
     private fun pageTop(page: Int): Double = layout.top(page) * unit + page * gap
 
@@ -76,7 +81,7 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     }
 
     /** From the whole page on the screen, never smaller than a quarter of the width (a till receipt 3 m long), and never above the width (LOGIKA §2.3). */
-    val minZoom: Double get() = (frame.height / (layout.ratio(currentPage()) * frame.width)).coerceIn(LOWEST_ZOOM, 1.0)
+    val minZoom: Double get() = (frame.height / (layout.ratio(currentPage()) * frame.page)).coerceIn(LOWEST_ZOOM, 1.0)
 
     /** Moved by [dx] and [dy] pixels of the document: down and to the end are positive. */
     fun movedBy(dx: Double, dy: Double): Viewport = of(layout, frame, zoom, x + dx, y + dy)
@@ -86,11 +91,21 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         // A page scrolled to may allow less than the zoom it came with: that never makes it jump
         val next = target.coerceIn(min(minZoom, zoom), MAX_ZOOM)
         val change = next / zoom
-        val nextMargin = max(0.0, (frame.width - frame.width * next) / 2)
-        val nextX = (x + focusX - margin) * change - toX + nextMargin
+        val nextX = (x + focusX - margin) * change - toX + frame.start(frame.page * next)
         val nextY = (y + focusY - frame.top) * change - (toY - frame.top)
         return of(layout, frame, next, nextX, nextY)
     }
+
+    val isWiderThanRoom: Boolean get() = unit > frame.room
+
+    /**
+     * The zoom at which a column from [left] to [right] (fractions of the page's width) fills the view with [side] pixels free at each edge (SPEC §6.3.4). Null when it fills it already, nearly.
+     */
+    fun zoomForColumn(left: Double, right: Double, side: Double): Double? =
+        ((frame.width - 2 * side) / ((right - left).coerceAtLeast(0.001) * frame.page)).coerceAtMost(COLUMN_MAX_ZOOM).takeIf { it >= COLUMN_MIN_ZOOM }
+
+    /** Where a point [across] the pages (a fraction of their width) is on the screen. */
+    fun acrossOnScreen(across: Double): Double = margin - x + across * unit
 
     /** The same place in a layout that knows more pages: nothing on the screen moves (LOGIKA §2.2). */
     fun with(layout: PageLayout): Viewport = at(layout, frame, place())
@@ -98,11 +113,15 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     companion object {
         const val MAX_ZOOM = 8.0
         const val LOWEST_ZOOM = 0.25
+        private const val COLUMN_MAX_ZOOM = 4.0
+
+        // Lower than the SPEC's 1.3: a page with ordinary margins fits at 1.15, and 1.3 would cut its lines
+        private const val COLUMN_MIN_ZOOM = 1.08
 
         fun at(layout: PageLayout, frame: Frame, place: Place): Viewport {
             val page = place.page.coerceIn(0, layout.count - 1)
             val zoom = place.zoom.coerceIn(LOWEST_ZOOM, MAX_ZOOM)
-            val unit = frame.width * zoom
+            val unit = frame.page * zoom
             val y = layout.top(page) * unit + page * frame.gap * zoom + place.down * layout.ratio(page) * unit
             return of(layout, frame, zoom, place.across * unit, y)
         }
@@ -110,7 +129,7 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         private fun of(layout: PageLayout, frame: Frame, zoom: Double, x: Double, y: Double): Viewport {
             val free = Viewport(layout, frame, zoom, x, y)
             val lowest = max(0.0, free.contentHeight - (frame.height - frame.top - frame.bottom))
-            val furthest = max(0.0, free.unit - frame.width)
+            val furthest = max(0.0, free.unit - frame.room)
             return Viewport(layout, frame, zoom, x.coerceIn(0.0, furthest), y.coerceIn(0.0, lowest))
         }
     }

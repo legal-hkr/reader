@@ -1,0 +1,412 @@
+package sh.hnet.reader.structure
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
+import kotlin.math.abs
+
+/** What a document says about itself; what it doesn't say is null. */
+data class DocumentInfo(val title: String? = null, val author: String? = null, val created: Instant? = null, val modified: Instant? = null)
+
+/**
+ * The parts of a PDF that the system's component doesn't give (SPEC §7.3): what it says about itself, how it is protected; later its table of contents. A damaged file is searched for its objects. Everything that can't be read is simply missing. For one thread at a time.
+ */
+class PdfStructure private constructor(private val input: PdfInput, private val password: String) {
+    enum class Protection {
+        NONE,
+
+        /** Read with the password given, or with none. */
+        OPEN,
+
+        /** Another password is needed. */
+        CLOSED,
+
+        /** A kind that neither the app nor the system knows. */
+        UNKNOWN,
+    }
+
+    // Where each object is: 0 not known, above 0 its place in the file plus one, below 0 its stream and number in it (see code), FREE nowhere
+    private var places = LongArray(1024)
+    private var trailer = PdfDictionary(emptyMap())
+
+    // Places in the file count from its header, which some files have after other bytes
+    private val header = input.find("%PDF-", 0, HEADER_WITHIN + 5L).coerceAtLeast(0)
+    private var encryption: PdfEncryption? = null
+    private var rebuilt = false
+    private val objects = object : LinkedHashMap<Int, PdfObject>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, PdfObject>): Boolean = size > 256
+    }
+    private val streams = HashMap<Int, ObjectStream?>()
+
+    /** An object stream's bytes, its objects' numbers and their places in it. */
+    private class ObjectStream(val bytes: ByteArray, val numbers: IntArray, val offsets: IntArray)
+
+    var protection = Protection.NONE
+        private set
+
+    val mayPrint: Boolean get() = encryption?.mayPrint ?: true
+
+    /** The document's title, author and dates. A date without a zone is taken as [zone]'s. */
+    fun info(zone: ZoneId = ZoneId.systemDefault()): DocumentInfo {
+        // Encrypted texts would be gibberish
+        if (protection == Protection.CLOSED || protection == Protection.UNKNOWN) return DocumentInfo()
+        val info = attempt { resolve(trailer["Info"]) as? PdfDictionary } ?: return DocumentInfo()
+        fun text(key: String) = attempt { (resolve(info[key]) as? PdfString)?.let { PdfTexts.text(it.bytes) } }
+        fun date(key: String) = text(key)?.let { PdfTexts.date(it, zone) }
+        return DocumentInfo(text("Title"), text("Author"), date("CreationDate"), date("ModDate"))
+    }
+
+    /** The object behind a reference, or the object itself. */
+    fun resolve(value: PdfObject?): PdfObject? {
+        var now = value
+        repeat(MOST_STEPS) {
+            now = load((now as? PdfReference ?: return now).number)
+        }
+        return null
+    }
+
+    private fun load(number: Int): PdfObject? {
+        objects[number]?.let { return it }
+        var place = places.getOrElse(number) { 0 }
+        var value = if (place > 0) read(place - 1, number) else null
+        // Another object stands there: the table is wrong, and then not only here
+        if (place > 0 && value == null && rebuild()) {
+            place = places.getOrElse(number) { 0 }
+            if (place > 0) value = read(place - 1, number)
+        }
+        if (place < 0 && place != FREE) value = inStream(place, number)
+        return value?.also { objects[number] = it }
+    }
+
+    /** Null when another object, or none, stands at this place. */
+    private fun read(at: Long, number: Int): PdfObject? = try {
+        PdfParser(input, at).indirect().takeIf { it.number == number }?.let { found -> encryption?.takeIf { number != (trailer["Encrypt"] as? PdfReference)?.number }?.let { decrypted(found.value, it, found.number, found.generation) } ?: found.value }
+    } catch (_: PdfFormatException) {
+        null
+    }
+
+    private fun decrypted(value: PdfObject, encryption: PdfEncryption, number: Int, generation: Int): PdfObject = when (value) {
+        is PdfString -> PdfString(encryption.decryptString(value.bytes, number, generation))
+        is PdfArray -> PdfArray(value.items.map { decrypted(it, encryption, number, generation) })
+        is PdfDictionary -> PdfDictionary(value.entries.mapValues { decrypted(it.value, encryption, number, generation) })
+        is PdfStream -> PdfStream(decrypted(value.dictionary, encryption, number, generation) as PdfDictionary, value.start)
+        else -> value
+    }
+
+    /** The place of an object inside an object stream. */
+    private fun code(stream: Long, index: Long): Long = -((stream shl 24) or (index and 0xFFFFFF)) - 1
+
+    private fun inStream(place: Long, number: Int): PdfObject? {
+        val code = -(place + 1)
+        val streamNumber = (code shr 24).toInt()
+        if (streamNumber !in streams) {
+            // Nothing while it is being read: what describes it can't be inside it
+            streams[streamNumber] = null
+            streams[streamNumber] = attempt { objectStream(streamNumber) }
+        }
+        val stream = streams[streamNumber] ?: return null
+        val index = (code and 0xFFFFFF).toInt().takeIf { stream.numbers.getOrNull(it) == number } ?: stream.numbers.indexOf(number)
+        if (index < 0) return null
+        return attempt { PdfParser(PdfInput(ByteArraySource(stream.bytes)), stream.offsets[index].toLong()).value() }
+    }
+
+    private fun objectStream(number: Int): ObjectStream? {
+        // Never inside another one: that could go round in circles
+        val place = places.getOrElse(number) { 0 }.takeIf { it > 0 } ?: return null
+        val stream = read(place - 1, number) as? PdfStream ?: return null
+        val bytes = decode(stream, number) ?: return null
+        val count = (resolve(stream.dictionary["N"]) as? PdfNumber)?.value?.toInt()?.coerceIn(0, bytes.size) ?: return null
+        val first = (resolve(stream.dictionary["First"]) as? PdfNumber)?.value?.toInt() ?: return null
+        val parser = PdfParser(PdfInput(ByteArraySource(bytes)), 0)
+        val numbers = IntArray(count)
+        val offsets = IntArray(count)
+        for (i in 0 until count) {
+            numbers[i] = parser.integer()?.toInt() ?: return null
+            offsets[i] = first + (parser.integer()?.toInt() ?: return null)
+        }
+        return ObjectStream(bytes, numbers, offsets)
+    }
+
+    /** A stream's content; null for a compression the structure of a file has no use for. */
+    private fun decode(stream: PdfStream, number: Int, encrypted: Boolean = true): ByteArray? {
+        val length = (resolve(stream.dictionary["Length"]) as? PdfNumber)?.value?.toLong()?.takeIf { it in 0..MOST_BYTES && PdfParser(input, stream.start + it).take("endstream") }
+            ?: (input.find("endstream", stream.start, stream.start + MOST_BYTES).takeIf { it >= 0 } ?: return null) - stream.start
+        var bytes = input.bytes(stream.start, length.toInt())
+        if (encrypted) encryption?.let { bytes = it.decryptStream(bytes, number, 0) }
+        val filters = list(stream.dictionary["Filter"])
+        val parameters = list(stream.dictionary["DecodeParms"])
+        for ((i, filter) in filters.withIndex()) {
+            if ((filter as? PdfName)?.value != "FlateDecode") return null
+            bytes = predicted(inflate(bytes), parameters.getOrNull(i) as? PdfDictionary) ?: return null
+        }
+        return bytes
+    }
+
+    private fun list(value: PdfObject?): List<PdfObject?> = when (val resolved = resolve(value)) {
+        null, PdfNull -> emptyList()
+        is PdfArray -> resolved.items.map { resolve(it) }
+        else -> listOf(resolved)
+    }
+
+    private fun inflate(bytes: ByteArray): ByteArray {
+        val inflater = Inflater()
+        try {
+            inflater.setInput(bytes)
+            val out = ByteArrayOutputStream(bytes.size)
+            val buffer = ByteArray(1 shl 14)
+            while (!inflater.finished()) {
+                // What came out before the damage may be enough
+                val count = try {
+                    inflater.inflate(buffer)
+                } catch (_: DataFormatException) {
+                    0
+                }
+                if (count == 0) break
+                out.write(buffer, 0, count)
+                if (out.size() > MOST_BYTES) throw PdfFormatException("A stream too long")
+            }
+            return out.toByteArray()
+        } finally {
+            inflater.end()
+        }
+    }
+
+    /** Undoes PNG's row filters, which the tables of objects are written with. */
+    private fun predicted(bytes: ByteArray, parameters: PdfDictionary?): ByteArray? {
+        fun parameter(key: String, missing: Int) = (resolve(parameters?.get(key)) as? PdfNumber)?.value?.toInt() ?: missing
+        val predictor = parameter("Predictor", 1)
+        if (predictor == 1) return bytes
+        if (predictor < 10) return null
+        val pixel = (parameter("Colors", 1) * parameter("BitsPerComponent", 8) / 8).coerceIn(1, 64)
+        val row = ((parameter("Columns", 1).toLong() * parameter("Colors", 1) * parameter("BitsPerComponent", 8) + 7) / 8).takeIf { it in 1..1_000_000 }?.toInt() ?: return null
+        val rows = (bytes.size + row) / (row + 1)
+        val out = ByteArray(rows * row)
+        for (y in 0 until rows) {
+            val source = y * (row + 1)
+            val filter = bytes[source].toInt()
+            for (x in 0 until minOf(row, bytes.size - source - 1)) {
+                val at = y * row + x
+                val left = if (x >= pixel) out[at - pixel].toInt() and 0xFF else 0
+                val up = if (y > 0) out[at - row].toInt() and 0xFF else 0
+                val corner = if (x >= pixel && y > 0) out[at - row - pixel].toInt() and 0xFF else 0
+                val guess = when (filter) {
+                    1 -> left
+                    2 -> up
+                    3 -> (left + up) / 2
+                    4 -> paeth(left, up, corner)
+                    else -> 0
+                }
+                out[at] = (bytes[source + 1 + x] + guess).toByte()
+            }
+        }
+        return out
+    }
+
+    private fun paeth(left: Int, up: Int, corner: Int): Int {
+        val guess = left + up - corner
+        val toLeft = abs(guess - left)
+        val toUp = abs(guess - up)
+        val toCorner = abs(guess - corner)
+        return if (toLeft <= toUp && toLeft <= toCorner) left else if (toUp <= toCorner) up else corner
+    }
+
+    private fun place(number: Int, value: Long, replace: Boolean = false) {
+        if (number !in 0..MOST_OBJECTS) return
+        if (number >= places.size) places = places.copyOf(maxOf(number + 1, minOf(places.size * 2, MOST_OBJECTS + 1)))
+        // Read from the newest table to the oldest: the first one to know an object is right
+        if (replace || places[number] == 0L) places[number] = value
+    }
+
+    private fun readTables(): Boolean {
+        val end = input.findLast("startxref", input.size - 9, input.size - 2048)
+        if (end < 0) return false
+        var next: Long? = PdfParser(input, end + 9).integer() ?: return false
+        val seen = HashSet<Long>()
+        var newest: PdfDictionary? = null
+        while (next != null && seen.add(next)) {
+            val table = readTable(header + next)
+            if (newest == null) newest = table
+            // A file for old and new programs: the new ones' table stands beside the old one
+            (table["XRefStm"] as? PdfNumber)?.value?.toLong()?.let { if (seen.add(it)) readTable(header + it) }
+            next = (table["Prev"] as? PdfNumber)?.value?.toLong()
+        }
+        trailer = newest ?: return false
+        return trailer["Root"] is PdfReference
+    }
+
+    /** Reads one table of objects, of either kind, and returns its trailer. */
+    private fun readTable(at: Long): PdfDictionary {
+        val parser = PdfParser(input, at)
+        if (!parser.take("xref")) return readTableStream(parser)
+        while (!parser.take("trailer")) {
+            val first = parser.integer() ?: throw PdfFormatException("No table at $at")
+            val count = parser.integer() ?: throw PdfFormatException("No table at $at")
+            for (i in 0 until count) {
+                val offset = parser.integer() ?: throw PdfFormatException("A table cut short")
+                parser.integer()
+                val used = parser.take("n")
+                if (!used && !parser.take("f")) throw PdfFormatException("A table cut short")
+                if (first + i <= MOST_OBJECTS) place((first + i).toInt(), if (used && offset > 0) header + offset + 1 else FREE)
+            }
+        }
+        return parser.value() as? PdfDictionary ?: throw PdfFormatException("No trailer")
+    }
+
+    private fun readTableStream(parser: PdfParser): PdfDictionary {
+        val found = parser.indirect()
+        val stream = found.value as? PdfStream ?: throw PdfFormatException("No table")
+        val dictionary = stream.dictionary
+        // Never encrypted itself
+        val bytes = decode(stream, found.number, encrypted = false) ?: throw PdfFormatException("No table")
+        fun numbers(key: String) = (dictionary[key] as? PdfArray)?.items?.map { (it as? PdfNumber)?.value?.toInt() ?: 0 }
+        val widths = numbers("W")?.takeIf { it.size >= 3 && it.all { width -> width in 0..8 } && it.sum() > 0 } ?: throw PdfFormatException("No table")
+        val index = numbers("Index") ?: listOf(0, (dictionary["Size"] as? PdfNumber)?.value?.toInt() ?: 0)
+        var at = 0
+        fun field(width: Int, missing: Long): Long {
+            if (width == 0) return missing
+            var value = 0L
+            repeat(width) { value = value shl 8 or (bytes[at++].toLong() and 0xFF) }
+            return value
+        }
+        for ((first, count) in index.chunked(2).filter { it.size == 2 }) {
+            for (number in first until first + count) {
+                if (at + widths.sum() > bytes.size) return dictionary
+                val kind = field(widths[0], 1)
+                val second = field(widths[1], 0)
+                val third = field(widths[2], 0)
+                at += widths.drop(3).sum()
+                place(number, when (kind) {
+                    1L -> header + second + 1
+                    2L -> code(second, third)
+                    else -> FREE
+                })
+            }
+        }
+        return dictionary
+    }
+
+    /** Searches the whole file for its objects, once: its tables are missing or wrong. */
+    private fun rebuild(): Boolean {
+        if (rebuilt || input.size > MOST_SEARCHED) return false
+        rebuilt = true
+        places = LongArray(1024)
+        objects.clear()
+        streams.clear()
+        var found: PdfDictionary? = null
+        var root: Int? = null
+        var current = 0
+        val objectStreams = LinkedHashSet<Int>()
+        var at = 0L
+        while (at < input.size) {
+            when (input[at]) {
+                'o'.code -> if (input.startsWith("obj", at)) startOf(at)?.let { (number, start) ->
+                    // The last one of a number is the newest
+                    place(number, start + 1, replace = true)
+                    current = number
+                }
+                't'.code -> if (input.startsWith("trailer", at)) attempt { PdfParser(input, at + 7).value() as? PdfDictionary }?.let { if (it["Root"] != null) found = it }
+                '/'.code -> when {
+                    input.startsWith("/ObjStm", at) -> objectStreams += current
+                    input.startsWith("/Catalog", at) -> root = current
+                    // A table that is a stream has the trailer's entries in its dictionary
+                    input.startsWith("/XRef", at) && input[at + 5] != 'S'.code -> attempt { (PdfParser(input, places[current] - 1).indirect().value as? PdfStream)?.dictionary }?.let { if (it["Root"] != null) found = it }
+                }
+            }
+            at++
+        }
+        trailer = found ?: trailer.takeIf { it["Root"] != null } ?: root?.let { PdfDictionary(mapOf("Root" to PdfReference(it, 0))) } ?: return false
+        if (protection == Protection.NONE) unlock()
+        for (number in objectStreams) {
+            val stream = attempt { objectStream(number) } ?: continue
+            streams[number] = stream
+            val at = standsAt(number)
+            // Of an object's versions the one furthest in the file is the newest, wherever each of them is
+            stream.numbers.forEachIndexed { i, inside -> if (inside !in objectStreams && standsAt(inside) < at) place(inside, code(number.toLong(), i.toLong()), replace = true) }
+        }
+        return true
+    }
+
+    /** Where in the file an object is, or the stream that holds it; -1 when it isn't known. */
+    private fun standsAt(number: Int): Long {
+        val place = places.getOrElse(number) { 0 }
+        return when {
+            place > 0 -> place - 1
+            place == 0L || place == FREE -> -1
+            else -> places.getOrElse((-(place + 1) shr 24).toInt()) { 0 } - 1
+        }
+    }
+
+    /** For "obj" at [at]: the object's number and where "12 0 obj" begins. */
+    private fun startOf(at: Long): Pair<Int, Long>? {
+        var back = at - 1
+        fun skip(most: Int, which: (Int) -> Boolean): Boolean {
+            val start = back
+            while (back >= 0 && start - back < most && input[back].let { it != -1 && which(it) }) back--
+            return back < start
+        }
+        val space = { byte: Int -> PdfParser.isSpace(byte) }
+        val digit = { byte: Int -> byte in '0'.code..'9'.code }
+        skip(8, space)
+        if (!skip(5, digit) || !skip(8, space) || !skip(10, digit)) return null
+        val number = PdfParser(input, back + 1).integer() ?: return null
+        return if (number <= MOST_OBJECTS) number.toInt() to back + 1 else null
+    }
+
+    private fun unlock() {
+        val entry = trailer["Encrypt"] ?: return
+        val dictionary = attempt { resolve(entry) as? PdfDictionary }
+        val id = attempt { ((resolve(trailer["ID"]) as? PdfArray)?.items?.firstOrNull()?.let { resolve(it) } as? PdfString)?.bytes } ?: ByteArray(0)
+        // The tables turned out wrong on the way, and with the right ones the file has been unlocked already
+        if (protection != Protection.NONE) return
+        if (dictionary == null || !PdfEncryption.isKnown(dictionary)) {
+            protection = Protection.UNKNOWN
+        } else {
+            encryption = attempt { PdfEncryption.open(dictionary, id, password) }
+            protection = if (encryption != null) Protection.OPEN else Protection.CLOSED
+        }
+        // What was read before there was a key is still encrypted
+        objects.clear()
+        streams.clear()
+    }
+
+    companion object {
+        /** Reads what holds the file together; null when that can't be found. Never throws for what the file contains. */
+        fun read(source: ByteSource, password: String? = null): PdfStructure? = attempt {
+            val structure = PdfStructure(PdfInput(source), password.orEmpty())
+            if (attempt { structure.readTables() } == true) structure.unlock() else if (!structure.rebuild()) return null
+            // The root of a protected file may be readable only with its password; of any other it has to be there
+            if (structure.protection == Protection.CLOSED || structure.protection == Protection.UNKNOWN) return structure
+            if (structure.resolve(structure.trailer["Root"]) !is PdfDictionary) structure.rebuild()
+            structure
+        }
+
+        /** Whether the file begins as a PDF does; readers look for it in its first kilobyte. */
+        fun isPdf(source: ByteSource): Boolean = attempt { PdfInput(source).find("%PDF-", 0, HEADER_WITHIN + 5L) >= 0 } == true
+
+        /** A file can hold anything: whatever goes wrong in reading it means only that this isn't there. */
+        private inline fun <T> attempt(block: () -> T): T? = try {
+            block()
+        } catch (_: PdfFormatException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: StackOverflowError) {
+            null
+        } catch (_: OutOfMemoryError) {
+            // A small file can unpack to more than there is room for
+            null
+        }
+
+        private const val FREE = Long.MIN_VALUE
+        private const val HEADER_WITHIN = 1024
+        private const val MOST_STEPS = 32
+        private const val MOST_OBJECTS = 8_388_607
+        private const val MOST_BYTES = 32L shl 20
+        private const val MOST_SEARCHED = 256L shl 20
+    }
+}

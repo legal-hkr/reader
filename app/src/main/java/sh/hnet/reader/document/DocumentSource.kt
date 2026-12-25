@@ -2,12 +2,19 @@ package sh.hnet.reader.document
 
 import android.graphics.Bitmap
 import java.io.Closeable
+import sh.hnet.reader.text.Word
 
 /** The types of files the app opens, for the file picker; the manifest's filters say the same. */
-val DOCUMENT_TYPES = arrayOf("application/pdf")
+val DOCUMENT_TYPES = arrayOf(DOCUMENT_TYPE)
+
+/** A PDF's type, for copies and for other apps. */
+const val DOCUMENT_TYPE = "application/pdf"
 
 /** A page's size in the document's own units (points in a PDF). */
 data class PageSize(val width: Int, val height: Int)
+
+/** The words of a page of [size]; none in a scan, and none where the system doesn't give text. */
+class PageText(val size: PageSize, val words: List<Word>)
 
 /**
  * A document as the page view needs it (SPEC §5.1); another format plugs in here. Used only from the page queue's thread: the system's component does one thing at a time.
@@ -19,4 +26,7 @@ interface DocumentSource : Closeable {
 
     /** Draws the part of the page that starts at [left], [top] and is as large as [bitmap], with the whole page [pageWidth] × [pageHeight] pixels large. The bitmap comes with paper on it. */
     fun draw(page: Int, bitmap: Bitmap, pageWidth: Int, pageHeight: Int, left: Int, top: Int)
+
+    /** Reads the page's words, step by step: nulls while there is more to read, the text at last. */
+    fun text(page: Int): Sequence<PageText?>
 }

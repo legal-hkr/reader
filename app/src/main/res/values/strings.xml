@@ -47,4 +47,40 @@
     <string name="button_show">Show</string>
     <string name="button_copy">Copy</string>
     <string name="msg_copied">Copied</string>
+
+    <!-- Passwords, errors, More and Details (stage 1b) -->
+    <string name="title_password">Enter the password</string>
+    <string name="msg_password">The file <b>%1$s</b> is password-protected.</string>
+    <string name="hint_password">Password</string>
+    <string name="content_description_show_password">Show password</string>
+    <string name="content_description_hide_password">Hide password</string>
+    <string name="error_wrong_password">Wrong password</string>
+    <string name="button_open">Open</string>
+    <string name="error_damaged">The file is damaged.</string>
+    <string name="error_empty">The file is empty.</string>
+    <string name="error_not_supported">The app doesn’t support files of this type.</string>
+    <string name="error_protection_unknown">The file has a type of protection the system doesn’t support.</string>
+    <string name="error_password_unsupported">The file is password-protected. This phone can’t open such files.</string>
+    <string name="error_access_ended">Access to the file has expired. Open it again in the app it came from, or choose a file from the phone.</string>
+    <string name="error_file_went_away">The file is no longer available.</string>
+    <string name="button_choose_file">Choose a file</string>
+    <string name="tooltip_more">More</string>
+    <string name="menu_save_copy">Save a copy</string>
+    <string name="menu_share">Share</string>
+    <string name="menu_open_elsewhere">Open in another app</string>
+    <string name="menu_details">Details</string>
+    <string name="status_saving_copy">Saving a copy…</string>
+    <string name="msg_copy_saved">Copy saved</string>
+    <string name="error_copy_not_saved">Couldn’t save the copy.</string>
+    <string name="error_share_failed">Couldn’t share the file.</string>
+    <string name="error_no_other_app">No other app opens this file.</string>
+    <string name="label_file_name">File name</string>
+    <string name="label_title">Title</string>
+    <string name="label_author">Author</string>
+    <string name="label_page_count">Pages</string>
+    <string name="value_page_count">%1$s (%2$s)</string>
+    <string name="label_size">Size</string>
+    <string name="label_created">Created</string>
+    <string name="label_changed">Modified</string>
+    <string name="label_opened_from">Opened from</string>
 </resources>

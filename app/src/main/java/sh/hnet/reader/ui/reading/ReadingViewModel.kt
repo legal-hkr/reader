@@ -2,11 +2,14 @@ package sh.hnet.reader.ui.reading
 
 import android.net.Uri
 import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.createSavedStateHandle
@@ -14,46 +17,106 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.ReaderApplication
-import sh.hnet.reader.document.FileFacts
+import sh.hnet.reader.document.DocumentFile
+import sh.hnet.reader.document.OpenProblem
+import sh.hnet.reader.document.Paper
 import sh.hnet.reader.document.openPdf
+import sh.hnet.reader.document.opensProtectedFiles
 import sh.hnet.reader.pages.Place
+import sh.hnet.reader.structure.DocumentInfo
+import sh.hnet.reader.structure.PdfStructure
 
 /** What the reading screen shows. */
 sealed interface ReadingState {
     /** [progress] from 0 to 1 while a file that comes only as a stream is read, null when it isn't known. */
     data class Opening(val progress: Float? = null) : ReadingState
 
+    /** The file needs a password. [refused]: how many were wrong; [checking]: one is being tried. */
+    data class Locked(val refused: Int = 0, val checking: Boolean = false) : ReadingState
+
     /** [details]: what the system said. */
-    data class Failed(val details: String) : ReadingState
+    data class Failed(val problem: OpenProblem, val details: String) : ReadingState
 
     class Ready(val document: DocumentState) : ReadingState
 }
 
+/** What the reading screen says once, or does, when work on the file has ended. */
+sealed interface ReadingMessage {
+    data object CopySaved : ReadingMessage
+
+    data class CopyFailed(val details: String) : ReadingMessage
+
+    data class ShareFailed(val details: String) : ReadingMessage
+
+    /** The document's own address can't be passed on, a copy under [uri] can. */
+    data class CopyForOthers(val uri: Uri, val action: DocumentAction) : ReadingMessage
+}
+
+/** What the Details sheet shows (SPEC §6.11); what the file doesn't say is null. */
+class DocumentDetails(val fileName: String?, val info: DocumentInfo, val pageCount: Int, val paper: String?, val size: Long, val openedFrom: String?)
+
 /** One document on the reading screen: opened once, kept through a turn; after the process was ended, opened again at the place it was at. */
-class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri, private val handle: SavedStateHandle) : ViewModel() {
+class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private val handle: SavedStateHandle) : ViewModel() {
     var state by mutableStateOf<ReadingState>(ReadingState.Opening())
         private set
 
-    /** The file's name without its extension; null until the app that gives it has answered. */
-    var name by mutableStateOf<String?>(null)
+    /** The file's name as the app that gives it says it; null until it has answered. */
+    var fileName by mutableStateOf<String?>(null)
         private set
+
+    /** [fileName] without its extension. */
+    val name: String? get() = fileName?.let(::withoutExtension)
 
     /** The bars show until a tap on the page hides them, and come back only with the next one (SPEC §6.2.3). */
     var barsShown by mutableStateOf(handle[BARS] ?: true)
         private set
 
+    // The copies being written that take long enough to be shown; nearly always one
+    private val copies = mutableStateListOf<Copying>()
+
+    /** How much of the copy begun last is written, from 0 to 1; null when there is none to show. */
+    val copying: Float? get() = copies.lastOrNull()?.progress
+
+    private class Copying(val job: Job) {
+        var progress by mutableFloatStateOf(0f)
+    }
+
+    /** How many times the same document was opened again from another app. */
+    var openedAgain by mutableIntStateOf(0)
+        private set
+
+    private val sent = Channel<ReadingMessage>(Channel.BUFFERED)
+    val messages: Flow<ReadingMessage> = sent.receiveAsFlow()
+
     private var opening: Job? = null
+    private var keeping: Job? = null
+
+    // The open file, its fingerprint and its password; all three only in memory, until the screen is left
+    private var file: DocumentFile? = null
     private var fingerprint: String? = null
+    private var password: String? = null
 
     /** The place to open the document at, from before the process was ended. */
     private var saved: Place? = handle.get<Bundle>(PLACE)?.takeIf { it.containsKey(PAGE) }?.let { Place(it.getInt(PAGE), it.getDouble(DOWN), it.getDouble(ACROSS), it.getDouble(ZOOM)) }
+
+    /** The place written last. */
+    private var kept: Place? = null
 
     init {
         // Asked for only when the system saves the screen
@@ -68,6 +131,7 @@ class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri,
                 }
             }
         }
+        viewModelScope.launch { app.places.prepare() }
         open()
     }
 
@@ -80,11 +144,14 @@ class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri,
      * The same address was opened again from another app. Usually it is the same file and the reader goes on where they were; but some apps hand over every attachment under one address, so another document there takes its place. One that couldn't be read gets a new chance.
      */
     fun openAgain() {
+        openedAgain++
         when (state) {
             is ReadingState.Opening -> Unit
             is ReadingState.Failed -> open()
-            is ReadingState.Ready -> {
+            is ReadingState.Locked, is ReadingState.Ready -> {
                 opening?.cancel()
+                // A password being tried is asked for again
+                if (state is ReadingState.Locked) state = ReadingState.Locked()
                 opening = viewModelScope.launch { replaceIfAnother() }
             }
         }
@@ -101,16 +168,23 @@ class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri,
             // What is open can still be read
             return
         }
-        if (closingOnFailure(file) { app.files.fingerprint(file) } == fingerprint) {
+        val another = try {
+            app.files.fingerprint(file)
+        } catch (e: Exception) {
             file.close()
+            if (e is CancellationException) throw e
             return
         }
-        (state as? ReadingState.Ready)?.document?.close()
+        if (another == fingerprint) return file.close()
+        keepPlace()
+        leaveDocument()
         state = ReadingState.Opening()
         saved = null
         // Every document opens with the bars (SPEC §6.2.3)
         if (!barsShown) toggleBars()
-        showing { show(facts, file, began) }
+        fileName = facts.name
+        hold(file, another)
+        show(null, began)
     }
 
     private fun open() {
@@ -118,55 +192,183 @@ class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri,
         state = ReadingState.Opening()
         opening = viewModelScope.launch {
             val began = SystemClock.elapsedRealtime()
-            showing {
+            try {
                 val facts = app.files.facts(uri)
-                name = facts.name?.let(::withoutExtension)
-                show(facts, app.files.open(uri, facts.size) { progress -> viewModelScope.launch { if (state is ReadingState.Opening) state = ReadingState.Opening(progress) } }, began)
+                fileName = facts.name
+                val file = app.files.open(uri, facts.size) { progress -> viewModelScope.launch { if (state is ReadingState.Opening) state = ReadingState.Opening(progress) } }
+                hold(file, null)
+                fingerprint = app.files.fingerprint(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                state = ReadingState.Failed(OpenProblem.ofAccess(e), e.describe())
+                return@launch
+            }
+            show(null, began)
+        }
+    }
+
+    private fun hold(file: DocumentFile, fingerprint: String?) {
+        this.file?.close()
+        this.file = file
+        this.fingerprint = fingerprint
+        password = null
+        kept = null
+    }
+
+    fun unlock(password: String) {
+        val locked = state as? ReadingState.Locked ?: return
+        if (locked.checking) return
+        state = locked.copy(checking = true)
+        opening?.cancel()
+        opening = viewModelScope.launch { show(password, SystemClock.elapsedRealtime()) }
+    }
+
+    /** Opens the file held. The place it was left at comes from before the process ended, or from an earlier reading (SPEC §4.3). */
+    private suspend fun show(password: String?, began: Long) {
+        val file = file ?: return
+        val place = saved ?: fingerprint?.let { app.places.place(it) }
+        val screen = currentCoroutineContext().job
+        // Not left half way: a document opened for a screen that has just gone still has to be closed
+        val refusal = withContext(NonCancellable) {
+            try {
+                val (source, count, first) = app.engine.run {
+                    val source = openPdf(file, password)
+                    try {
+                        val count = source.pageCount
+                        check(count > 0) { "The document has no pages" }
+                        Triple(source, count, source.size(0))
+                    } catch (e: Exception) {
+                        source.close()
+                        throw e
+                    }
+                }
+                if (screen.isActive) {
+                    this@ReadingViewModel.password = password
+                    val document = DocumentState(source, count, first, place, app.engine, viewModelScope, began)
+                    state = ReadingState.Ready(document)
+                    keepPlacesOf(document)
+                } else {
+                    app.engine.post { source.close() }
+                }
+                null
+            } catch (e: Exception) {
+                e
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (refusal != null) state = refused(refusal, file, tried = password != null)
+    }
+
+    private suspend fun refused(error: Exception, file: DocumentFile, tried: Boolean): ReadingState = when {
+        // Said only of a password that is missing or wrong
+        error is SecurityException -> if (opensProtectedFiles) ReadingState.Locked(((state as? ReadingState.Locked)?.refused ?: 0) + if (tried) 1 else 0) else ReadingState.Failed(OpenProblem.PASSWORD_UNSUPPORTED, error.describe())
+        else -> ReadingState.Failed(withContext(Dispatchers.IO) { runCatching { OpenProblem.ofContent(file) }.getOrDefault(OpenProblem.OTHER) }, error.describe())
+    }
+
+    private fun leaveDocument() {
+        keeping?.cancel()
+        (state as? ReadingState.Ready)?.document?.close()
+    }
+
+    // The place
+
+    private fun keepPlacesOf(document: DocumentState) {
+        keeping?.cancel()
+        keeping = viewModelScope.launch {
+            // Once the page has stood still for a moment (SPEC §4.2)
+            snapshotFlow { document.viewport }.collectLatest {
+                delay(KEEP_AFTER_MILLIS)
+                keepPlace()
             }
         }
     }
 
-    private inline fun showing(block: () -> Unit) {
-        try {
-            block()
+    /** Remembers where the reader is, also when the screen goes away. */
+    fun keepPlace() {
+        val place = (state as? ReadingState.Ready)?.document?.place() ?: return
+        val fingerprint = fingerprint ?: return
+        if (place == kept) return
+        kept = place
+        app.appScope.launch { app.places.save(fingerprint, place) }
+    }
+
+    // What More does
+
+    /** Writes a copy into [target], the file the user has just named. Goes on when the screen is left; only the cross on its card ends it. */
+    fun saveCopy(target: Uri) {
+        viewModelScope.launch {
+            var file: DocumentFile? = null
+            try {
+                // The picker can outlive the process, and then the document is still being opened
+                snapshotFlow { state }.first { it is ReadingState.Ready || it is ReadingState.Failed }
+                file = (state as? ReadingState.Ready)?.let { this@ReadingViewModel.file }?.copy()
+            } finally {
+                // Also when the screen is left before the password is given
+                if (file == null) app.appScope.launch { app.files.discard(target) }
+            }
+            if (file != null) app.appScope.launch(Dispatchers.Main.immediate) { file.use { saveCopy(it, target) } }
+        }
+    }
+
+    private suspend fun saveCopy(file: DocumentFile, target: Uri) = coroutineScope {
+        val copy = Copying(currentCoroutineContext().job)
+        // By the clock, not by what is written: a slow target may take nothing for a long while
+        val shown = launch {
+            delay(SHOW_AFTER_MILLIS)
+            copies += copy
+        }
+        val message = try {
+            app.files.copy(file, target) { copy.progress = it }
+            ReadingMessage.CopySaved
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            state = ReadingState.Failed(e.describe())
+            ReadingMessage.CopyFailed(e.describe())
+        } finally {
+            shown.cancel()
+            copies -= copy
+        }
+        sent.trySend(message)
+    }
+
+    fun stopCopying() {
+        copies.removeLastOrNull()?.job?.cancel()
+    }
+
+    /** For an [action] the document's own address can't be used for: makes a copy that can. */
+    fun copyForOthers(action: DocumentAction) {
+        viewModelScope.launch {
+            val file = file?.copy() ?: return@launch
+            file.use {
+                sent.trySend(
+                    try {
+                        ReadingMessage.CopyForOthers(app.files.forOtherApps(it, fileName.orEmpty()), action)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ReadingMessage.ShareFailed(e.describe())
+                    }
+                )
+            }
         }
     }
 
-    private inline fun <T> closingOnFailure(file: ParcelFileDescriptor, block: () -> T): T = try {
-        block()
-    } catch (e: Exception) {
-        file.close()
-        throw e
-    }
-
-    /** Takes [file] over: it is closed with the document, or here when there is none. */
-    private suspend fun show(facts: FileFacts, file: ParcelFileDescriptor, began: Long) {
-        name = facts.name?.let(::withoutExtension)
-        fingerprint = closingOnFailure(file) { app.files.fingerprint(file) }
-        val screen = currentCoroutineContext().job
-        // Not left half way: a document opened for a screen that has just gone still has to be closed
-        withContext(NonCancellable) {
-            val (source, count, first) = app.engine.run {
-                val source = openPdf(file)
-                try {
-                    val count = source.pageCount
-                    check(count > 0) { "The document has no pages" }
-                    Triple(source, count, source.size(0))
-                } catch (e: Exception) {
-                    source.close()
-                    throw e
-                }
+    suspend fun details(): DocumentDetails? {
+        val document = (state as? ReadingState.Ready)?.document ?: return null
+        val file = file?.copy() ?: return null
+        val password = password
+        return withContext(Dispatchers.IO) {
+            file.use {
+                DocumentDetails(fileName, PdfStructure.read(it, password)?.info() ?: DocumentInfo(), document.pageCount, Paper.describe(document.firstSize), it.size, app.files.sourceOf(uri))
             }
-            if (screen.isActive) state = ReadingState.Ready(DocumentState(source, count, first, saved, app.engine, viewModelScope, began)) else app.engine.post { source.close() }
         }
     }
 
     override fun onCleared() {
-        (state as? ReadingState.Ready)?.document?.close()
+        keepPlace()
+        leaveDocument()
+        file?.close()
     }
 
     companion object {
@@ -176,6 +378,10 @@ class ReadingViewModel(private val app: ReaderApplication, private val uri: Uri,
         private const val DOWN = "down"
         private const val ACROSS = "across"
         private const val ZOOM = "zoom"
+        private const val KEEP_AFTER_MILLIS = 500L
+
+        // A small file is copied before anything could be shown (SPEC §6.11)
+        private const val SHOW_AFTER_MILLIS = 500L
 
         fun factory(app: ReaderApplication, uri: Uri) = viewModelFactory {
             initializer { ReadingViewModel(app, uri, createSavedStateHandle()) }

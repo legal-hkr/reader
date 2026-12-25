@@ -39,12 +39,14 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -66,26 +68,39 @@ private val PAGE_GAP = 8.dp
 /** Soft to sharp and paper to soft. */
 private const val CROSSFADE_NANOS = 150_000_000L
 
+/** A page is no wider than this on a tablet (SPEC §10); on a phone it always fills the width. */
+private val WIDEST_PAGE = 840.dp
+private const val TABLET_WIDTH_DP = 600
+
+/** Free at each side of a column that a double tap fits to the screen (SPEC §6.3.4). */
+private val COLUMN_SIDE = 12.dp
+
 /** A drag this close to the vertical (tangent of 30°) keeps the column in place (SPEC §6.3.3). */
 private const val COLUMN_TANGENT = 0.577f
 
 /**
  * The pages one under another (SPEC §5.1). Scrolling, zoom and drawing share one record of the place, [DocumentState.viewport]; what is drawn is whatever of it is in memory, stretched until the sharp pieces come.
  *
+ * @param side The room kept free of a page at both edges as long as it isn't zoomed: the camera's
  * @param topRoom The room kept above the first page and under the top bar, [bottomRoom] the one under the last page: the same whether the bars show or not
  * @param onTap A single tap on the page
  */
 @Composable
-fun DocumentView(state: DocumentState, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val tapped by rememberUpdatedState(onTap)
+    val tablet = LocalConfiguration.current.smallestScreenWidthDp >= TABLET_WIDTH_DP
     var size by remember { mutableStateOf(IntSize.Zero) }
     val measure = {
-        if (size.width > 0 && size.height > 0) with(density) { state.frameChanged(Frame(size.width, size.height, topRoom.roundToPx(), bottomRoom.roundToPx(), PAGE_GAP.toPx().toDouble())) }
+        if (size.width > 0 && size.height > 0) with(density) {
+            val room = size.width - 2 * side.roundToPx()
+            val page = if (tablet) min(room, WIDEST_PAGE.roundToPx()) else room
+            state.frameChanged(Frame(size.width, size.height, topRoom.roundToPx(), bottomRoom.roundToPx(), PAGE_GAP.toPx().toDouble(), side.roundToPx(), page))
+        }
     }
-    LaunchedEffect(state, topRoom, bottomRoom, density) { measure() }
+    LaunchedEffect(state, side, topRoom, bottomRoom, density, tablet) { measure() }
 
     // A new picture fades in: frames are drawn until the last one is opaque
     var tick by remember { mutableIntStateOf(0) }
@@ -105,8 +120,8 @@ fun DocumentView(state: DocumentState, topRoom: Dp, bottomRoom: Dp, onTap: () ->
             }
             .clipToBounds()
             .overscroll(overscroll)
-            .pointerInput(state, overscroll, zoomSpec) {
-                readingGestures(state, overscroll, onTap = { tapped() }, onDoubleTap = { state.toggleZoom(it, zoomSpec) })
+            .pointerInput(state, overscroll, zoomSpec, side) {
+                readingGestures(state, overscroll, onTap = { tapped() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
             },
     ) {
         // Read here, so that a new picture and a step of the crossfade draw again without composing
@@ -162,6 +177,11 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
     // The bars wait for a second tap, so that a double tap doesn't blink them
     var waiting: Job? = null
     var motion: Job? = null
+
+    fun single() {
+        onTap()
+        state.dropColumn()
+    }
 
     fun drag(delta: Offset) {
         // Sideways there is nothing to stretch when the page is no wider than the screen
@@ -235,7 +255,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val taken = up !== down && up.isConsumed
         when {
             dragging -> {
-                if (taps.interrupted()) onTap()
+                if (taps.interrupted()) single()
                 val limit = viewConfiguration.maximumFlingVelocity
                 val measured = tracker.calculateVelocity(Velocity(limit, limit))
                 val velocity = if (taken) Velocity.Zero else if (inColumn || !state.canMoveSideways) measured.copy(x = 0f) else measured
@@ -244,12 +264,15 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     if (overscroll == null) state.fling(velocity, decay) else overscroll.applyToFling(velocity) { state.fling(it, decay) }
                 }
             }
-            taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) onTap()
+            taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) single()
             else -> when (taps.lifted(up.uptimeMillis, up.position.x, up.position.y, stopped)) {
                 Taps.Tap.NONE -> Unit
-                Taps.Tap.FIRST -> waiting = launch {
-                    delay(viewConfiguration.doubleTapTimeoutMillis)
-                    onTap()
+                Taps.Tap.FIRST -> {
+                    state.prepareColumn(up.position)
+                    waiting = launch {
+                        delay(viewConfiguration.doubleTapTimeoutMillis)
+                        single()
+                    }
                 }
                 Taps.Tap.DOUBLE -> motion = launch { onDoubleTap(up.position) }
             }

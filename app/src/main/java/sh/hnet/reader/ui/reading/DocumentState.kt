@@ -26,11 +26,18 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.reader.BuildConfig
 import sh.hnet.reader.document.DocumentSource
 import sh.hnet.reader.document.PageSize
+import sh.hnet.reader.document.PageText
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
 import sh.hnet.reader.pages.PageEngine
@@ -42,6 +49,7 @@ import sh.hnet.reader.pages.Place
 import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Viewport
 import sh.hnet.reader.pages.Work
+import sh.hnet.reader.text.ReadingColumn
 import sh.hnet.reader.ui.components.ErrorDetails
 
 /**
@@ -51,9 +59,9 @@ import sh.hnet.reader.ui.components.ErrorDetails
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val pageCount: Int, first: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, private val opened: Long) : PageEngine.Client {
+class DocumentState(private val source: DocumentSource, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
-    private var layout = PageLayout.of(pageCount, ratio(first))
+    private var layout = PageLayout.of(pageCount, ratio(firstSize))
 
     /** Null until the view has a size. */
     var viewport by mutableStateOf<Viewport?>(null)
@@ -84,6 +92,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, firs
     private var zoomEnd: Viewport? = null
 
     val zooming: Boolean get() = zoomEnd != null
+
+    // The words of the pages tapped last, for the columns
+    private val texts = object : LinkedHashMap<Int, Deferred<PageText?>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, Deferred<PageText?>>): Boolean = size > 4
+    }
 
     fun place(): Place? = viewport?.let { view -> held?.copy(zoom = view.zoom) ?: view.place() } ?: saved
 
@@ -149,7 +162,7 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, firs
         return Offset((old.x - next.x).toFloat(), (old.y - next.y).toFloat())
     }
 
-    val canMoveSideways: Boolean get() = (viewport?.zoom ?: 1.0) > 1.0
+    val canMoveSideways: Boolean get() = viewport?.isWiderThanRoom == true
 
     /** Two fingers: [change] of the zoom, their middle going from [from] to [to]. */
     fun pinch(change: Float, from: Offset, to: Offset) {
@@ -187,21 +200,81 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, firs
         return velocity - left
     }
 
-    /** A double tap: from the width closer to the tapped point, from any other zoom back to the width (LOGIKA §3). */
-    suspend fun toggleZoom(at: Offset, spec: AnimationSpec<Float>) {
+    /** The first tap of what may be a double one: by the second, the words of the page are there. */
+    fun prepareColumn(at: Offset) {
+        val view = viewport ?: return
+        if (isAtWidth(view)) pageAt(view, at)?.let(::text)
+    }
+
+    /** No second tap came: words still being read aren't needed. */
+    fun dropColumn() {
+        val all = texts.values.iterator()
+        for (text in all) if (!text.isCompleted) {
+            text.cancel()
+            all.remove()
+        }
+    }
+
+    /**
+     * A double tap: from the width to the column of text under the finger, with [side] pixels at each edge, or closer to the tapped point where there is no text; from any other zoom back to the width (SPEC §6.3.4).
+     */
+    suspend fun toggleZoom(at: Offset, side: Float, spec: AnimationSpec<Float>) {
+        val before = viewport ?: return
+        if (!isAtWidth(before)) return zoomTo(1.0, at.x.toDouble(), at.x.toDouble(), at.y.toDouble(), spec)
+        val column = withTimeoutOrNull(TEXT_WAIT_MILLIS) { columnAt(before, at) }
+        // Turned while the text was read: the finger was somewhere else
+        val start = viewport?.takeIf { it.frame == before.frame } ?: return
+        val zoom = column?.let { start.zoomForColumn(it.start, it.endInclusive, side.toDouble()) }
+        if (zoom == null) zoomTo(DOUBLE_TAP_ZOOM, at.x.toDouble(), at.x.toDouble(), at.y.toDouble(), spec)
+        else zoomTo(zoom, start.acrossOnScreen((column.start + column.endInclusive) / 2), start.frame.width / 2.0, at.y.toDouble(), spec)
+    }
+
+    private fun isAtWidth(view: Viewport): Boolean = abs(view.zoom - 1) < 0.01
+
+    /** Zooms with the point [fromX] going to [toX], at the height of [y]. */
+    private suspend fun zoomTo(target: Double, fromX: Double, toX: Double, y: Double, spec: AnimationSpec<Float>) {
         val start = viewport ?: return
-        val target = if (abs(start.zoom - 1) < 0.01) DOUBLE_TAP_ZOOM else 1.0
-        val end = start.zoomedTo(target, at.x.toDouble(), at.y.toDouble())
+        val end = start.zoomedTo(target, fromX, y, toX, y)
         held = null
         zoomEnd = end
         setMoving(true)
         try {
-            animate(start.zoom.toFloat(), target.toFloat(), animationSpec = spec) { zoom, _ -> if (zoomEnd === end) show(start.zoomedTo(zoom.toDouble(), at.x.toDouble(), at.y.toDouble())) }
+            animate(0f, 1f, animationSpec = spec) { part, _ ->
+                if (zoomEnd === end) show(start.zoomedTo(start.zoom + (target - start.zoom) * part, fromX, y, fromX + (toX - fromX) * part, y))
+            }
             if (zoomEnd === end) finishZoom()
         } finally {
             if (zoomEnd === end) zoomEnd = null
             setMoving(false)
         }
+    }
+
+    private fun pageAt(view: Viewport, at: Offset): Int? = view.visiblePages().firstOrNull { page -> view.rect(page).let { at.y >= it.top && at.y < it.bottom } }
+
+    private fun text(page: Int): Deferred<PageText?> = texts.getOrPut(page) {
+        scope.async {
+            try {
+                val began = SystemClock.elapsedRealtime()
+                engine.runInSteps(source.text(page)).also { if (BuildConfig.DEBUG) Log.d(TIMES, "${it.words.size} words read in ${SystemClock.elapsedRealtime() - began} ms") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A page whose text can't be read is one without text
+                if (BuildConfig.DEBUG) Log.d(TIMES, "words not read: ${e.javaClass.simpleName}")
+                null
+            }
+        }
+    }
+
+    /** The edges of the column at a point of the screen, as fractions of the page's width. */
+    private suspend fun columnAt(view: Viewport, at: Offset): ClosedFloatingPointRange<Double>? {
+        val page = pageAt(view, at) ?: return null
+        val rect = view.rect(page)
+        val text = text(page).await()?.takeIf { it.words.isNotEmpty() && it.size.width > 0 && it.size.height > 0 } ?: return null
+        val x = (at.x - rect.left) / rect.width * text.size.width
+        val y = (at.y - rect.top) / rect.height * text.size.height
+        val span = withContext(Dispatchers.Default) { ReadingColumn.at(text.words, x.roundToInt(), y.roundToInt()) } ?: return null
+        return span.left.toDouble() / text.size.width..span.right.toDouble() / text.size.width
     }
 
     /** A turn or a drag during the zoom: it is where it was going, never stuck half way. */
@@ -344,6 +417,9 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, firs
     companion object {
         const val TIMES = "ReaderTimes"
         private const val DOUBLE_TAP_ZOOM = 2.5
+
+        // The zoom doesn't wait longer for the words of a page: a heavy one may be being drawn
+        private const val TEXT_WAIT_MILLIS = 600L
         private const val SOFT_HEIGHT = 4096.0
         private const val FAST_SCREENS = 3f
         private const val EDGE = 0.5f

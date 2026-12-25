@@ -7,6 +7,7 @@ import java.util.concurrent.Semaphore
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** A piece of a page of one of the open documents. */
@@ -32,6 +33,7 @@ class PageEngine(limit: Long) {
 
     private val clients = CopyOnWriteArrayList<Client>()
     private val urgent = ConcurrentLinkedQueue<Runnable>()
+    private val patient = ConcurrentLinkedQueue<Patient<*>>()
     private val signal = Semaphore(0)
     private var turn = 0
 
@@ -45,7 +47,18 @@ class PageEngine(limit: Long) {
             while (true) {
                 signal.acquire()
                 signal.drainPermits()
-                while (true) (urgent.poll() ?: next() ?: break).run()
+                while (true) {
+                    val first = urgent.poll()
+                    if (first != null) {
+                        first.run()
+                        continue
+                    }
+                    val piece = next()
+                    val long = patient.peek()
+                    if (piece == null && long == null) break
+                    piece?.run()
+                    if (long != null && long.goOn()) patient.remove(long)
+                }
             }
         }
     }
@@ -88,6 +101,37 @@ class PageEngine(limit: Long) {
             val result = runCatching(block)
             result.fold(onSuccess = { continuation.resume(it) }, onFailure = { continuation.resumeWithException(it) })
         }
+    }
+
+    /** Runs long work step by step, taking turns with the drawing: [steps] gives nulls until it has the result. Canceled, it ends with the step it is at. */
+    suspend fun <T : Any> runInSteps(steps: Sequence<T?>): T = suspendCancellableCoroutine { continuation ->
+        patient += Patient(steps.iterator(), continuation)
+        wake()
+    }
+
+    private class Patient<T : Any>(private val steps: Iterator<T?>, private val continuation: CancellableContinuation<T>) {
+        /** Returns whether there is nothing more to do. */
+        fun goOn(): Boolean {
+            val end = System.nanoTime() + TURN_NANOS
+            try {
+                while (continuation.isActive) {
+                    val result = steps.next()
+                    if (result != null) {
+                        continuation.resume(result)
+                        return true
+                    }
+                    if (System.nanoTime() >= end) return false
+                }
+            } catch (e: Exception) {
+                continuation.resumeWithException(e)
+            }
+            return true
+        }
+    }
+
+    private companion object {
+        /** Long work gives way to the drawing after this: about as long as a piece of a page takes. */
+        const val TURN_NANOS = 25_000_000L
     }
 
     /** The app has left the screen, or there is no memory: only the soft pages that were on it stay (LOGIKA §1.3). */

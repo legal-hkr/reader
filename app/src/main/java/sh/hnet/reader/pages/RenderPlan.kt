@@ -30,7 +30,7 @@ object RenderPlan {
     const val TILE = 768
     const val TILE_BYTES = TILE * TILE * 4
 
-    fun softWidth(frame: Frame): Int = (frame.width / 4).coerceAtLeast(1)
+    fun softWidth(frame: Frame): Int = (frame.page / 4).coerceAtLeast(1)
 
     /**
      * @param has The piece is in memory, or drawing it has failed

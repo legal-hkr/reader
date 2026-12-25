@@ -1,0 +1,16 @@
+package sh.hnet.reader.document
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class PaperTest {
+    @Test
+    fun namesTheKnownPapersEitherWayUp() {
+        assertEquals("A4, 210 × 297 mm", Paper.describe(PageSize(595, 842)))
+        assertEquals("A4, 297 × 210 mm", Paper.describe(PageSize(842, 595)))
+        assertEquals("Letter, 216 × 279 mm", Paper.describe(PageSize(612, 792)))
+        assertEquals("100 × 3000 mm", Paper.describe(PageSize(283, 8504)))
+        assertNull(Paper.describe(PageSize(0, 0)))
+    }
+}

@@ -105,4 +105,67 @@ class ViewportTest {
         assertEquals(8, view.currentPage())
         assertEquals(7, view.visiblePages().first)
     }
+
+    @Test
+    fun aColumnFillsTheWidthAndStaysAtItsHeight() {
+        val start = Viewport.at(document, portrait, Place(3, 0.2, 0.0, 1.0))
+        // The right one of two columns of an A4 page
+        val zoom = start.zoomForColumn(307 / 595.0, 539 / 595.0, 48.0)!!
+        val fitted = start.zoomedTo(zoom, start.acrossOnScreen((307 + 539) / 2 / 595.0), 1500.0, portrait.width / 2.0, 1500.0)
+        assertEquals(48.0, fitted.acrossOnScreen(307 / 595.0), 0.5)
+        assertEquals(portrait.width - 48.0, fitted.acrossOnScreen(539 / 595.0), 0.5)
+        val page = start.visiblePages().first { start.rect(it).let { rect -> 1500 in rect.top until rect.bottom } }
+        fun down(view: Viewport) = (1500.0 - view.rect(page).top) / view.rect(page).height
+        assertEquals(down(start), down(fitted), 0.001)
+    }
+
+    @Test
+    fun oneColumnLosesItsMarginsAndNoMore() {
+        val start = Viewport.at(document, portrait, Place.START)
+        val zoom = start.zoomForColumn(56 / 595.0, 539 / 595.0, 48.0)!!
+        assertEquals(1.14, zoom, 0.01)
+        // Text that fills the page already, and a page number alone
+        assertEquals(null, start.zoomForColumn(0.02, 0.98, 48.0))
+        assertEquals(4.0, start.zoomForColumn(0.5, 0.51, 48.0)!!, 0.0)
+    }
+
+    @Test
+    fun onATabletThePageIsNarrowerThanTheView() {
+        val tablet = Frame(2560, 1600, 200, 200, 16.0, page = 1680)
+        val start = Viewport.at(document, tablet, Place.START)
+        assertEquals(440, start.rect(0).left)
+        assertEquals(1680, start.rect(0).width)
+        assertEquals(false, start.isWiderThanRoom)
+        val near = start.zoomedTo(2.0, 1280.0, 800.0)
+        assertEquals(true, near.isWiderThanRoom)
+        assertEquals(3360, near.rect(0).width)
+        assertEquals(1280.0, near.rect(0).left + near.rect(0).width / 2.0, 1.0)
+        assertEquals(start.place(), start.with(document).place())
+    }
+
+    @Test
+    fun besideTheCameraThePageStandsInTheMiddleAndGrowsUnderIt() {
+        val camera = Frame(2856, 1280, 200, 300, 24.0, side = 140)
+        val start = Viewport.at(document, camera, Place(3, 0.2, 0.0, 1.0))
+        val page = start.currentPage()
+        assertEquals(140, start.rect(page).left)
+        assertEquals(2856 - 140, start.rect(page).right)
+        assertEquals(false, start.isWiderThanRoom)
+        // Nothing to move at the width
+        assertEquals(140, start.movedBy(50.0, 0.0).rect(page).left)
+
+        // Closer it takes the whole screen
+        val near = start.zoomedTo(1.5, 1428.0, 640.0)
+        assertEquals(true, near.rect(page).left < 0 && near.rect(page).right > 2856)
+        // And its edges can be moved out from under the camera, no further
+        assertEquals(140, near.movedBy(-5000.0, 0.0).rect(page).left)
+        assertEquals(2856 - 140, near.movedBy(5000.0, 0.0).rect(page).right)
+        // Smaller it stays in the middle
+        val far = start.zoomedTo(0.8, 300.0, 640.0).rect(page)
+        assertEquals(far.left.toDouble(), (2856 - far.right).toDouble(), 1.0)
+        // The point under the fingers stays there when a page grows out of the room
+        val pinched = start.zoomedTo(1.2, 1400.0, 640.0)
+        val across = (1400.0 - start.rect(page).left) / start.rect(page).width
+        assertEquals(1400.0, pinched.acrossOnScreen(across), 0.5)
+    }
 }

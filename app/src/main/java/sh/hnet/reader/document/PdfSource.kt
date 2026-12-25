@@ -3,27 +3,39 @@ package sh.hnet.reader.document
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.PdfRendererPreV
 import android.graphics.pdf.RenderParams
+import android.graphics.pdf.models.selection.PageSelection
+import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
+import kotlin.math.roundToInt
+import sh.hnet.reader.text.Box
+import sh.hnet.reader.text.Selected
+import sh.hnet.reader.text.readWords
+
+/** Whether this phone's component takes a password. An Android 14 without the newer one doesn't. */
+val opensProtectedFiles: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM || SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
 /**
- * A PDF drawn by the system (SPEC §7.1): `PdfRenderer` from Android 15 up, `PdfRendererPreV` on an Android 14 with the newer component, and there without it the old `PdfRenderer`, which only draws. [file] is closed with the source, also when opening fails.
+ * A PDF drawn by the system (SPEC §7.1): `PdfRenderer` from Android 15 up, `PdfRendererPreV` on an Android 14 with the newer component, and there without it the old `PdfRenderer`, which only draws. [file] stays open and the caller's. Throws a [SecurityException] when the file has a password and [password] is missing or wrong.
  */
-fun openPdf(file: ParcelFileDescriptor): DocumentSource = try {
-    when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> CurrentPdf(PdfRenderer(file))
-        SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13 -> PreVPdf(PdfRendererPreV(file))
-        else -> OldPdf(PdfRenderer(file))
+fun openPdf(file: DocumentFile, password: String? = null): DocumentSource {
+    val given = file.forComponent()
+    return try {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> CurrentPdf(if (password == null) PdfRenderer(given) else PdfRenderer(given, LoadParams.Builder().setPassword(password).build()))
+            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13 -> PreVPdf(if (password == null) PdfRendererPreV(given) else PdfRendererPreV(given, LoadParams.Builder().setPassword(password).build()))
+            else -> OldPdf(PdfRenderer(given))
+        }
+    } catch (e: Exception) {
+        given.close()
+        throw e
     }
-} catch (e: Exception) {
-    file.close()
-    throw e
 }
 
 /** Keeps the page used last open: reading a page's content costs as much as drawing it, and a page is drawn in several pieces. */
@@ -35,6 +47,9 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
     protected abstract fun sizeOf(page: P): PageSize
     protected abstract fun render(page: P, bitmap: Bitmap, matrix: Matrix)
     protected abstract fun closeDocument()
+
+    /** The text between two indexes of the page's characters. */
+    protected open fun select(page: P, from: Int, until: Int): Selected? = null
 
     private fun held(index: Int): P {
         page?.takeIf { this.index == index }?.let { return it }
@@ -63,6 +78,9 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
         render(held, bitmap, matrix)
     }
 
+    // The page is asked for anew every time: between two steps another one may have been drawn
+    override fun text(page: Int): Sequence<PageText?> = readWords { from, until -> select(held(page), from, until) }.map { words -> words?.let { PageText(size(page), it) } }
+
     override fun close() {
         release()
         closeDocument()
@@ -79,6 +97,10 @@ private class CurrentPdf(private val renderer: PdfRenderer) : PdfSource<PdfRende
     override fun open(page: Int): PdfRenderer.Page = renderer.openPage(page)
     override fun sizeOf(page: PdfRenderer.Page) = PageSize(page.width, page.height)
     override fun render(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, params)
+
+    // Part of Android 15 itself, as above
+    @SuppressLint("NewApi")
+    override fun select(page: PdfRenderer.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
     override fun closeDocument() = renderer.close()
 }
 
@@ -90,6 +112,7 @@ private class PreVPdf(private val renderer: PdfRendererPreV) : PdfSource<PdfRend
     override fun open(page: Int): PdfRendererPreV.Page = renderer.openPage(page)
     override fun sizeOf(page: PdfRendererPreV.Page) = PageSize(page.width, page.height)
     override fun render(page: PdfRendererPreV.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, params)
+    override fun select(page: PdfRendererPreV.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
     override fun closeDocument() = renderer.close()
 }
 
@@ -100,6 +123,12 @@ private class OldPdf(private val renderer: PdfRenderer) : PdfSource<PdfRenderer.
     override fun render(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
     override fun closeDocument() = renderer.close()
 }
+
+@RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
+private fun PageSelection.toSelected() = Selected(
+    selectedTextContents.joinToString("") { it.text },
+    selectedTextContents.flatMap { it.bounds }.map { Box(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) },
+)
 
 /** What the file holds is drawn as part of the page: annotations of every kind the system knows, and form fields with what is filled in. */
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
