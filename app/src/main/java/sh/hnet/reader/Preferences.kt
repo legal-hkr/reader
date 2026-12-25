@@ -34,19 +34,23 @@ class Preferences(private val context: Context) {
     /** Whether documents are remembered (SPEC §4.5). Changed through [sh.hnet.reader.data.History], which clears what is remembered. */
     val history: Flow<Boolean> = flag(HISTORY)
 
+    /** Whether pages are dark, unless something else is chosen for a document (SPEC §6.4). */
+    val darkPages: Flow<Boolean> = flag(DARK_PAGES, missing = false)
+
     /** Whether the screen stays on while a document is read (SPEC §6.13.2). */
     val screenOn: Flow<Boolean> = flag(SCREEN_ON)
 
     /** For how long after the last touch it stays on, in minutes. */
     val screenOnMinutes: Flow<Int> = stored.map { it.minutes }.distinctUntilChanged()
 
-    // All of them are on until turned off
-    private fun flag(key: Key<Boolean>): Flow<Boolean> = stored.map { it[key] ?: true }.distinctUntilChanged()
+    private fun flag(key: Key<Boolean>, missing: Boolean = true): Flow<Boolean> = stored.map { it[key] ?: missing }.distinctUntilChanged()
 
     /** Throws when the settings can't be read: a history that may have been turned off isn't written then. */
     suspend fun isHistoryOn(): Boolean = context.settings.data.first()[HISTORY] ?: true
 
     suspend fun setHistory(on: Boolean) = set(HISTORY, on)
+
+    suspend fun setDarkPages(on: Boolean) = set(DARK_PAGES, on)
 
     suspend fun setScreenOn(on: Boolean) = set(SCREEN_ON, on)
 
@@ -62,7 +66,7 @@ class Preferences(private val context: Context) {
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(darkPages = it[DARK_PAGES] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, history = it[HISTORY] ?: true) }
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
@@ -70,6 +74,7 @@ class Preferences(private val context: Context) {
             val history = stored[HISTORY]
             stored.clear()
             history?.let { stored[HISTORY] = it }
+            settings.darkPages?.let { stored[DARK_PAGES] = it }
             settings.screenOn?.let { stored[SCREEN_ON] = it }
             settings.screenOnMinutes?.let { stored[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
         }
@@ -80,6 +85,7 @@ class Preferences(private val context: Context) {
         val SCREEN_ON_RANGE = 1..15
 
         private val HISTORY = booleanPreferencesKey("history")
+        private val DARK_PAGES = booleanPreferencesKey("dark_pages")
         private val SCREEN_ON = booleanPreferencesKey("screen_on")
         private val SCREEN_ON_TIME = intPreferencesKey("screen_on_minutes")
 

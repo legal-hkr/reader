@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.pages.Contents
+import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.structure.DocumentInfo
 import sh.hnet.reader.structure.PdfGuide
@@ -29,6 +30,8 @@ class DocumentGuide(private val file: DocumentFile, password: String?, private v
     suspend fun contents(): Contents = withContext(reading) { guide?.contents() ?: Contents.NONE }
 
     suspend fun links(page: Int): List<PageLink> = withContext(reading) { guide?.links(page).orEmpty() }
+
+    suspend fun pictures(page: Int): List<PageBox> = withContext(reading) { guide?.pictures(page).orEmpty() }
 
     fun close() {
         scope.launch(reading) { file.close() }

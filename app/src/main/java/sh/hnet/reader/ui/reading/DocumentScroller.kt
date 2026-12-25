@@ -75,7 +75,7 @@ private const val HIDE_AFTER_MILLIS = 1_500L
  * The family's fast scroller (Music's, Gallery's) for a document (SPEC §6.3.1): a thumb on the end edge, shown while the pages scroll and 1.5 s after; dragged, it moves evenly by pages with the page's number beside it, and let go it leaves the top of that page under the top bar. Hidden from TalkBack.
  */
 @Composable
-fun DocumentScroller(document: DocumentState, modifier: Modifier = Modifier) {
+fun DocumentScroller(document: DocumentState, pages: PageColors, modifier: Modifier = Modifier) {
     if (document.pageCount < FEWEST_PAGES) return
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -142,29 +142,29 @@ fun DocumentScroller(document: DocumentState, modifier: Modifier = Modifier) {
                             }
                         },
                 ) {
-                    Box(Modifier.align(Alignment.CenterEnd).padding(end = THUMB_INSET).size(THUMB_WIDTH, THUMB_HEIGHT).clip(CircleShape).background(thumbColor(document) { thumb() * trackNow }))
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = THUMB_INSET).size(THUMB_WIDTH, THUMB_HEIGHT).clip(CircleShape).background(thumbColor(document, pages) { thumb() * trackNow }))
                 }
             }
         }
     }
 }
 
-/** The theme's primary color or its inverse, whichever is seen better over what lies under the thumb: the paper is white in both themes, a picture on it or the room beside it may be dark. [down]: where the thumb is on its track. */
+/** The theme's primary color or its inverse, whichever is seen better over what lies under the thumb: the paper is white or dark whatever the theme, a picture on it or the room beside it may be another. [down]: where the thumb is on its track. */
 @Composable
-private fun thumbColor(document: DocumentState, down: () -> Double): Color {
+private fun thumbColor(document: DocumentState, pages: PageColors, down: () -> Double): Color {
     val colors = MaterialTheme.colorScheme
     val height = with(LocalDensity.current) { THUMB_HEIGHT.toPx() }
     val inset = with(LocalDensity.current) { (THUMB_INSET + THUMB_WIDTH / 2).toPx() }
     val where by rememberUpdatedState(down)
-    val chosen by remember(document, colors, height, inset) {
+    val chosen by remember(document, pages, colors, height, inset) {
         val own = listOf(colors.primary, colors.inversePrimary)
         val luminances = own.map { it.luminance() }
-        val beside = colors.surfaceDim.luminance()
+        val beside = pages.ground.luminance()
         derivedStateOf {
             val frame = document.viewport?.frame ?: return@derivedStateOf own.first()
             val x = frame.width - frame.side - inset
             val top = frame.top + where()
-            own[clearest(luminances, List(SAMPLES) { document.colorAt(x.toDouble(), top + height * (it + 0.5) / SAMPLES)?.luminance() ?: beside })]
+            own[clearest(luminances, List(SAMPLES) { document.colorAt(x.toDouble(), top + height * (it + 0.5) / SAMPLES, pages)?.luminance() ?: beside })]
         }
     }
     val color by animateColorAsState(chosen, MaterialTheme.motionScheme.fastEffectsSpec(), label = "thumb")

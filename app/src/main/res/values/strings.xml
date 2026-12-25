@@ -164,4 +164,12 @@
     <string name="title_open_other_app">Open in another app?</string>
     <string name="button_copy_address">Copy address</string>
     <string name="error_link_not_opened">The app doesn’t open links of this type.</string>
+
+    <!-- Dark pages and View (stage 3b) -->
+    <string name="title_view">View</string>
+    <string name="label_dark_pages">Dark pages</string>
+    <string name="desc_dark_pages">Light paper turns dark</string>
+    <string name="desc_view_scope">Applies only to this document.</string>
+    <string name="desc_reading_dark">dark pages</string>
+    <string name="desc_dark_pages_all">In all documents, unless set otherwise in “View”.</string>
 </resources>

@@ -72,10 +72,11 @@ private const val NEAR = 0.25
  * @param transition The screen's own way in and out
  * @param document Null until the document is open
  * @param content The paper, without a background of its own
+ * @param colors Those the pages are shown in, here and in the picture
  * @param side The free room at both edges, [topRoom] the one above the page
  */
 @Composable
-fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterExitState>, document: DocumentState?, failed: Boolean, side: Dp, topRoom: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterExitState>, document: DocumentState?, failed: Boolean, colors: PageColors, side: Dp, topRoom: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val departure = flights?.departure?.takeIf { it.address == address }
     val distance = transition.distance(flies = departure != null && transition.targetState == EnterExitState.Visible)
@@ -154,9 +155,8 @@ fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterE
             }
         }
     }
-    val backdrop = MaterialTheme.colorScheme.surfaceDim
     Box(
-        modifier.drawBehind { drawRect(backdrop, alpha = leg(size)?.part?.coerceIn(0f, 1f) ?: 1f) }.graphicsLayer {
+        modifier.drawBehind { drawRect(colors.ground, alpha = leg(size)?.part?.coerceIn(0f, 1f) ?: 1f) }.graphicsLayer {
             clip = leg(size) != null
             shape = edges
         },
@@ -179,7 +179,7 @@ fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterE
                     val anchor = anchor(picture.start, size.width)
                     val alpha = if (picture.start != null) coverAlpha.value else coverAlpha.value * (1 - distance.value / FIRST_PAGE_UNTIL)
                     val height = anchor.width * picture.image.height / picture.image.width
-                    if (alpha > 0) drawImage(picture.image, dstOffset = IntOffset(anchor.left.roundToInt(), anchor.top.roundToInt()), dstSize = IntSize(anchor.width.roundToInt(), height.roundToInt()), alpha = alpha.coerceAtMost(1f))
+                    if (alpha > 0) drawPreview(picture, colors, IntOffset(anchor.left.roundToInt(), anchor.top.roundToInt()), IntSize(anchor.width.roundToInt(), height.roundToInt()), alpha.coerceAtMost(1f))
                 }
             }
         }

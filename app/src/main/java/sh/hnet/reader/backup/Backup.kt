@@ -31,6 +31,7 @@ data class BackupFile(
 /** Every setting may be absent (a backup from before it existed): a restore then leaves the default. */
 @Serializable
 data class BackupSettings(
+    val darkPages: Boolean? = null,
     val screenOn: Boolean? = null,
     val screenOnMinutes: Int? = null,
     val history: Boolean? = null,

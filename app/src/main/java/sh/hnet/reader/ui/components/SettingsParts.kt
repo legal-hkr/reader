@@ -224,8 +224,8 @@ fun groupShapes(index: Int, count: Int): ListItemShapes {
 
 /** Segments on surfaceContainer, so a group stands out from the page as one block; a selected or checked row keeps the colors of the others (the owner, 27 Nov 2026: its switch, checkbox or radio shows the state, M3 Expressive's secondaryContainer only said it again). */
 @Composable
-fun settingsRowColors(): ListItemColors {
-    val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+fun settingsRowColors(container: Color = MaterialTheme.colorScheme.surfaceContainer): ListItemColors {
+    val colors = ListItemDefaults.segmentedColors(containerColor = container)
     return colors.copy(
         selectedContainerColor = colors.containerColor,
         selectedContentColor = colors.contentColor,
@@ -318,13 +318,14 @@ fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     supporting: String? = null,
     enabled: Boolean = true,
+    colors: ListItemColors = settingsRowColors(),
 ) {
     SegmentedListItem(
         checked = checked,
         onCheckedChange = onCheckedChange,
         enabled = enabled,
         shapes = shapes,
-        colors = settingsRowColors(),
+        colors = colors,
         leadingContent = { RowIcon(icon) },
         trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         supportingContent = supporting?.let { { Text(it) } },

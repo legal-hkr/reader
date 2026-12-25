@@ -67,6 +67,7 @@ import sh.hnet.reader.ui.components.boldNamesResource
 import sh.hnet.reader.ui.components.groupShapes
 import sh.hnet.reader.ui.components.mainActionPlace
 import sh.hnet.reader.ui.reading.ReadingViewModel
+import sh.hnet.reader.ui.reading.rememberPageColors
 
 /** A tap waits no longer than this to learn that a file is gone; one marked as gone is given the full time. */
 private const val TAP_WAIT_MILLIS = 300L
@@ -86,6 +87,7 @@ fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) ->
     SideEffect { if (!leaving) still = live }
     val entries = if (leaving) still else live
     val history by app.historyOn.collectAsStateWithLifecycle()
+    val dark by app.darkPages.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) onOpen(it) }
     val scope = rememberCoroutineScope()
 
@@ -124,13 +126,14 @@ fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) ->
                 scrollBehavior = scrollBehavior,
             )
             val list = entries
+            val allDark = dark
             when {
                 // Read in a moment: no state is shown that may be wrong
-                list == null || history == null -> Unit
+                list == null || history == null || allDark == null -> Unit
                 history == false -> EmptyState(R.drawable.ic_history_toggle_off, stringResource(R.string.msg_history_off))
                 // The app's mark is drawn on the launcher icon's canvas, hence the larger size
                 list.isEmpty() -> EmptyState(R.drawable.ic_launcher_monochrome, stringResource(R.string.msg_empty_history), iconSize = 108.dp)
-                else -> Documents(list, today, visits, ::open, ::remove, onClear = { clearing = true })
+                else -> Documents(list, allDark, today, visits, ::open, ::remove, onClear = { clearing = true })
             }
         }
         MainActionButton(R.drawable.ic_folder_open, stringResource(R.string.button_open_file), onClick = { picker.launch(DOCUMENT_TYPES) }, Modifier.align(Alignment.BottomCenter).mainActionPlace())
@@ -157,10 +160,14 @@ fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) ->
 private const val FULL_WAIT_MILLIS = 2_000L
 
 @Composable
-private fun Documents(entries: List<DocumentRecord>, today: LocalDate, visits: Int, onOpen: (DocumentRecord, Boolean) -> Unit, onRemove: (DocumentRecord) -> Unit, onClear: () -> Unit) {
+private fun Documents(entries: List<DocumentRecord>, dark: Boolean, today: LocalDate, visits: Int, onOpen: (DocumentRecord, Boolean) -> Unit, onRemove: (DocumentRecord) -> Unit, onClear: () -> Unit) {
     val removeLabel = stringResource(R.string.label_remove_from_history)
     val systemBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val earlier = entries.drop(1)
+    val darkPages = rememberPageColors(true)
+    val lightPages = rememberPageColors(false)
+    // Each document looks as its pages do (SPEC §6.4)
+    fun pagesOf(entry: DocumentRecord) = if (entry.dark ?: dark) darkPages else lightPages
     val state = rememberLazyListState()
     // The list stays by the row it began with, which would leave a new card above the screen
     var first by rememberSaveable { mutableStateOf(entries.first().fingerprint) }
@@ -179,7 +186,7 @@ private fun Documents(entries: List<DocumentRecord>, today: LocalDate, visits: I
         ) {
             val last = entries.first()
             item(key = last.fingerprint, contentType = "card") {
-                WindowCard(last, today, visits, onOpen = { onOpen(last, it) }, onRemove = { onRemove(last) }, Modifier.animateItem())
+                WindowCard(last, pagesOf(last), today, visits, onOpen = { onOpen(last, it) }, onRemove = { onRemove(last) }, Modifier.animateItem())
             }
             if (earlier.isNotEmpty()) item(key = "earlier", contentType = "header") {
                 Box(Modifier.animateItem().padding(top = 20.dp)) { SettingsGroupHeader(stringResource(R.string.title_earlier)) }
@@ -187,7 +194,7 @@ private fun Documents(entries: List<DocumentRecord>, today: LocalDate, visits: I
             itemsIndexed(earlier, key = { _, entry -> entry.fingerprint }, contentType = { _, _ -> "row" }) { index, entry ->
                 val shapes = groupShapes(index, earlier.size)
                 SwipeToRemove(shapes.shape, removeLabel, onRemove = { onRemove(entry) }, Modifier.animateItem().padding(bottom = if (index < earlier.lastIndex) SETTINGS_ROW_GAP else 0.dp)) {
-                    DocumentRow(entry, shapes, today, visits, onOpen = { onOpen(entry, it) })
+                    DocumentRow(entry, pagesOf(entry), shapes, today, visits, onOpen = { onOpen(entry, it) })
                 }
             }
             item(key = "clear", contentType = "clear") {

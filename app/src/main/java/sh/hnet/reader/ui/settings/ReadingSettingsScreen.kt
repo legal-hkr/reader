@@ -19,16 +19,23 @@ import sh.hnet.reader.ui.components.SettingsSliderRow
 import sh.hnet.reader.ui.components.SettingsSwitchRow
 import sh.hnet.reader.ui.start.attempt
 
-/** Settings › Reading (SPEC §6.13.2). The view, dark pages and the volume keys come with their stages. */
+/** Settings › Reading (SPEC §6.13.2). The view and the volume keys come with their stages. */
 @Composable
 fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
     val app = LocalContext.current.applicationContext as ReaderApplication
+    val darkPages by app.preferences.darkPages.collectAsStateWithLifecycle(null)
     val screenOn by app.preferences.screenOn.collectAsStateWithLifecycle(null)
     val screenOnMinutes by app.preferences.screenOnMinutes.collectAsStateWithLifecycle(null)
     SettingsPage(title = stringResource(R.string.title_settings_reading), onBack = onBack) {
         // Not before it is read, or the switch would turn by itself
+        val dark = darkPages ?: return@SettingsPage
         val on = screenOn ?: return@SettingsPage
         val minutes = screenOnMinutes ?: return@SettingsPage
+        SettingsGroup {
+            row { shapes ->
+                SettingsSwitchRow(shapes, R.drawable.ic_dark_mode, stringResource(R.string.label_dark_pages), dark, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setDarkPages(it) } } }, supporting = stringResource(R.string.desc_dark_pages_all))
+            }
+        }
         SettingsGroup {
             row { shapes ->
                 SettingsSwitchRow(shapes, R.drawable.ic_light_mode, stringResource(R.string.label_screen_on), on, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setScreenOn(it) } } }, supporting = stringResource(R.string.desc_screen_on))

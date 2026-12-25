@@ -16,11 +16,11 @@ import sh.hnet.reader.structure.PdfStructure.Companion.attempt
  */
 class PdfGuide(private val structure: PdfStructure) {
     /** A page: its [entry] in the tree, the part of it that is seen, and by how many quarters it is turned clockwise. */
-    private class Page(val entry: PdfObject, val left: Double, val bottom: Double, val width: Double, val height: Double, val quarters: Int)
+    private class Page(val entry: PdfObject, val left: Double, val bottom: Double, val width: Double, val height: Double, val quarters: Int, val resources: PdfObject?)
 
     /** What a page has from the nodes over it, unless it has its own. */
-    private class Inherited(val media: PdfObject?, val crop: PdfObject?, val turn: PdfObject?) {
-        fun with(node: PdfDictionary) = Inherited(node["MediaBox"] ?: media, node["CropBox"] ?: crop, node["Rotate"] ?: turn)
+    private class Inherited(val media: PdfObject?, val crop: PdfObject?, val turn: PdfObject?, val resources: PdfObject?) {
+        fun with(node: PdfDictionary) = Inherited(node["MediaBox"] ?: media, node["CropBox"] ?: crop, node["Rotate"] ?: turn, node["Resources"] ?: resources)
     }
 
     private val root = structure.root
@@ -62,7 +62,7 @@ class PdfGuide(private val structure: PdfStructure) {
                 array(kids)?.forEach { walk(it, inherited, depth + 1) }
             }
         }
-        root?.get("Pages")?.let { walk(it, Inherited(null, null, null), 0) }
+        root?.get("Pages")?.let { walk(it, Inherited(null, null, null, null), 0) }
         return pages
     }
 
@@ -72,7 +72,7 @@ class PdfGuide(private val structure: PdfStructure) {
         // As the system cuts it: what the crop leaves of the paper
         val seen = crop?.let { doubleArrayOf(maxOf(it[0], media[0]), maxOf(it[1], media[1]), minOf(it[2], media[2]), minOf(it[3], media[3])) }?.takeIf { it[2] > it[0] && it[3] > it[1] } ?: media
         val quarters = Math.floorMod((number(inherited.turn) ?: 0.0).toInt() / 90, 4)
-        return Page(entry, seen[0], seen[1], seen[2] - seen[0], seen[3] - seen[1], quarters)
+        return Page(entry, seen[0], seen[1], seen[2] - seen[0], seen[3] - seen[1], quarters, inherited.resources)
     }
 
     /** Left, bottom, right and top, whichever corners the file names; null when it is no box, or an empty one. */
@@ -209,6 +209,14 @@ class PdfGuide(private val structure: PdfStructure) {
         val (x0, y0) = seen(box[0], box[1])
         val (x1, y1) = seen(box[2], box[3])
         return PageBox(minOf(x0!!, x1!!), minOf(y0!!, y1!!), maxOf(x0, x1), maxOf(y0, y1))
+    }
+
+    // The pictures
+
+    /** Where pictures lie on a page as it is seen: photos, drawings kept as pictures, scans. None when its orders can't be read. */
+    fun pictures(page: Int): List<PageBox> {
+        val shown = pages.getOrNull(page) ?: return emptyList()
+        return attempt { PictureFinder(::resolve, structure::content).find(dictionary(shown.entry)?.get("Contents"), shown.resources) }.orEmpty().filter { shown.shows(it) }.map { shown.seen(it) }
     }
 
     /** Where a link on [page], or an entry of the contents, leads; null when that isn't said, or isn't there. */

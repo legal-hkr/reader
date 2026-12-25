@@ -65,7 +65,7 @@ class PdfParser(private val input: PdfInput, var position: Long) {
             // The bytes begin after the end of this line
             if (input[position] == '\r'.code) position++
             if (input[position] == '\n'.code) position++
-            return Indirect(number.toInt(), generation.toInt(), PdfStream(value, position))
+            return Indirect(number.toInt(), generation.toInt(), PdfStream(value, position, generation.toInt()))
         }
         return Indirect(number.toInt(), generation.toInt(), value)
     }

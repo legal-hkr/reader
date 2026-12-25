@@ -17,6 +17,7 @@ import sh.hnet.reader.pages.Place
  * What is remembered of a document (SPEC §4.2), known by its [fingerprint]: where the reader was. With an [address] it is also an entry of the history (§4.1): only a file whose access can be kept has one; of any other neither the name nor where it came from is written.
  *
  * @param current The page the reading screen named, which covered most of the screen; [page] is the one under the top bar
+ * @param dark Dark pages chosen for this document alone; null when it follows Settings
  * @param usedAt When it was last read, [openedAt] when it was last opened, which orders the history
  */
 @Entity(tableName = "documents")
@@ -32,11 +33,12 @@ data class DocumentRecord(
     @ColumnInfo(defaultValue = "0") val pageCount: Int = 0,
     @ColumnInfo(defaultValue = "0") val current: Int = 0,
     @ColumnInfo(defaultValue = "0") val openedAt: Long = 0,
+    val dark: Boolean? = null,
 ) {
     val place: Place get() = Place(page, down, across, zoom)
 
-    /** Neither an entry nor a place other than the beginning. */
-    val isNothing: Boolean get() = address == null && place == Place.START
+    /** Neither an entry nor a place other than the beginning, nor pages of its own look. */
+    val isNothing: Boolean get() = address == null && place == Place.START && dark == null
 
     fun at(place: Place, current: Int, now: Long) = copy(page = place.page, down = place.down, across = place.across, zoom = place.zoom, current = current, usedAt = now)
 
@@ -88,7 +90,7 @@ interface DocumentDao {
 }
 
 /** What the app remembers of documents. Never backed up by the system. */
-@Database(entities = [DocumentRecord::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+@Database(entities = [DocumentRecord::class], version = 3, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
 abstract class ReaderDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
 }

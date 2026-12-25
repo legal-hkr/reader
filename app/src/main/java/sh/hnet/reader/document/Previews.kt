@@ -10,12 +10,19 @@ import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import sh.hnet.reader.data.DocumentRecord
+import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageEngine
+import sh.hnet.reader.pages.PageLook
 import sh.hnet.reader.pages.PagePoint
 import sh.hnet.reader.pages.PageWindow
+import sh.hnet.reader.pages.Pixels
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.pages.Strip
+import sh.hnet.reader.structure.PdfGuide
+import sh.hnet.reader.structure.PdfStructure
 import sh.hnet.reader.text.Box
 
 /** The size of a picture in the history, in pixels. */
@@ -32,8 +39,14 @@ sealed interface Preview {
     /** Not known yet, or not to be had: blank paper. */
     data object Blank : Preview
 
-    /** [start]: the point of the document at the picture's upper edge, for a window. */
-    class Drawn(val image: ImageBitmap, val start: PagePoint? = null) : Preview
+    /** [parts]: the pages in it, from the top; [start]: the point of the document at the picture's upper edge, for a window. */
+    class Drawn(val image: ImageBitmap, val parts: List<Part>, val start: PagePoint? = null) : Preview {
+        /** Whether it can be shown in dark pages. */
+        val isLookedAt: Boolean get() = parts.all { it.look != null }
+    }
+
+    /** What of a [page] is in a picture, in its pixels: the rows [from] one [until] another, of a page that would begin at [pageTop] and be [pageHeight] high. [look]: known only when dark pages were asked for. */
+    class Part(val page: Int, val from: Int, val until: Int, val pageTop: Int, val pageHeight: Int, val look: PageLook?)
 
     /** The file has a password. */
     data object Locked : Preview
@@ -49,6 +62,9 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     private data class Key(val fingerprint: String, val size: PreviewSize)
     private class Kept(val preview: Preview.Drawn, val place: Place?)
 
+    // Files are read one at a time, and beside the drawing: the pages of a long document take a while to find
+    private val reading = Dispatchers.IO.limitedParallelism(1)
+
     private val kept = object : LruCache<Key, Kept>(LIMIT) {
         override fun sizeOf(key: Key, value: Kept): Int = value.preview.image.width * value.preview.image.height * 4
     }
@@ -56,8 +72,8 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     /** What was drawn before, perhaps at an earlier place: shown until [look] has something newer. */
     fun last(record: DocumentRecord, size: PreviewSize): Preview = kept[Key(record.fingerprint, size)]?.preview ?: Preview.Blank
 
-    /** Looks at the file and draws what isn't in memory. */
-    suspend fun look(record: DocumentRecord, size: PreviewSize): Preview {
+    /** Looks at the file and draws what isn't in memory, for [dark] pages with what has to be known for them. */
+    suspend fun look(record: DocumentRecord, size: PreviewSize, dark: Boolean): Preview {
         val address = record.address ?: return Preview.Gone
         val file = when (val glance = files.glance(address.toUri())) {
             is Glance.Here -> glance.file
@@ -67,23 +83,39 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
         return file.use {
             val key = Key(record.fingerprint, size)
             val place = record.place.takeIf { size is PreviewSize.Window }
-            kept[key]?.takeIf { it.place == place }?.let { return it.preview }
+            kept[key]?.takeIf { it.place == place && (!dark || it.preview.isLookedAt) }?.let { return it.preview }
             // In turns with the pages of open documents, and not at all once the row has gone from the screen
-            val preview = engine.runInSteps(sequence<Preview?> { yield(draw(file, size, record.place)) })
+            val drawn = inTurn { draw(file, size, record.place) }
+            val preview = if (dark && drawn is Preview.Drawn) lookedAt(file, drawn) else drawn
             if (preview is Preview.Drawn) kept.put(key, Kept(preview, place))
             preview
         }
     }
 
+    private suspend fun inTurn(work: () -> Preview): Preview = engine.runInSteps(sequence<Preview?> { yield(attempt(work)) })
+
+    /** What has to be known of the pages in a picture for dark ones. A damaged file isn't searched here: its photos are then turned over with the print. */
+    private suspend fun lookedAt(file: DocumentFile, preview: Preview.Drawn): Preview {
+        val pictures = withContext(reading) {
+            val guide = PdfStructure.read(file, searches = false)?.let(::PdfGuide)
+            preview.parts.associate { it.page to guide?.pictures(it.page).orEmpty() }
+        }
+        fun with(look: (Int) -> PageLook) = Preview.Drawn(preview.image, preview.parts.map { Preview.Part(it.page, it.from, it.until, it.pageTop, it.pageHeight, look(it.page)) }, preview.start)
+        if (pictures.values.all { it.isEmpty() }) return with { PageLook.PLAIN }
+        return inTurn { openPdf(file).use { source -> with { page -> lookOf(source, page, pictures.getValue(page)) } } }
+    }
+
     fun clear() = kept.evictAll()
 
-    private fun draw(file: DocumentFile, size: PreviewSize, place: Place): Preview = try {
-        openPdf(file).use { source ->
-            when (size) {
-                is PreviewSize.Window -> window(source, size, place)
-                is PreviewSize.FirstPage -> Preview.Drawn(firstPage(source, size).asImageBitmap())
-            }
+    private fun draw(file: DocumentFile, size: PreviewSize, place: Place): Preview = openPdf(file).use { source ->
+        when (size) {
+            is PreviewSize.Window -> window(source, size, place)
+            is PreviewSize.FirstPage -> firstPage(source, size).let { Preview.Drawn(it.asImageBitmap(), listOf(Preview.Part(0, 0, it.height, 0, it.height, null))) }
         }
+    }
+
+    private fun attempt(work: () -> Preview): Preview = try {
+        work()
     } catch (_: SecurityException) {
         // Said only of a password
         Preview.Locked
@@ -93,6 +125,16 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
         // The pages of open documents can be drawn again
         engine.trim()
         Preview.Blank
+    }
+
+    /** Seen in the same size as the page view sees it, so that both find the same photos. */
+    private fun lookOf(source: DocumentSource, page: Int, pictures: List<PageBox>): PageLook {
+        if (pictures.isEmpty()) return PageLook.PLAIN
+        val size = source.size(page)
+        val height = (size.height.toDouble() / size.width * LOOK_WIDTH).roundToInt().coerceIn(1, LOOK_MOST_HEIGHT)
+        val soft = paper(LOOK_WIDTH, height)
+        source.draw(page, soft, LOOK_WIDTH, height, 0, 0)
+        return PageLook.of(soft.pixels(), pictures).also { soft.recycle() }
     }
 
     private fun firstPage(source: DocumentSource, size: PreviewSize.FirstPage): Bitmap {
@@ -119,7 +161,8 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
             canvas.drawBitmap(part, 0f, strip.at.toFloat(), null)
             part.recycle()
         }
-        return Preview.Drawn(whole.asImageBitmap(), strips.firstOrNull()?.let { PagePoint(it.page, it.top.toDouble() / it.pageHeight) })
+        val parts = strips.map { Preview.Part(it.page, it.at, it.at + it.height, it.at - it.top, it.pageHeight, null) }
+        return Preview.Drawn(whole.asImageBitmap(), parts, strips.firstOrNull()?.let { PagePoint(it.page, it.top.toDouble() / it.pageHeight) })
     }
 
     /** A picture that cuts a line is better than none. */
@@ -136,5 +179,12 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     private companion object {
         /** Bytes: the card and some fifty first pages. */
         const val LIMIT = 16 shl 20
+
+        /** About a quarter of the screen, as the page view's soft pages. */
+        const val LOOK_WIDTH = 320
+        const val LOOK_MOST_HEIGHT = 4096
     }
 }
+
+/** For [PageLook.of]. */
+fun Bitmap.pixels(): Pixels = Pixels(width, height, IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) })

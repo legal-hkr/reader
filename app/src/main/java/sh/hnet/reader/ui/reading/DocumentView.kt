@@ -29,7 +29,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -84,12 +84,13 @@ private const val COLUMN_TANGENT = 0.577f
 /**
  * The pages one under another (SPEC §5.1). Scrolling, zoom and drawing share one record of the place, [DocumentState.viewport]; what is drawn is whatever of it is in memory, stretched until the sharp pieces come.
  *
+ * @param colors Those pages are shown in; the theme's have to go with them
  * @param side The room kept free of a page at both edges as long as it isn't zoomed: the camera's
  * @param topRoom The room kept above the first page and under the top bar, [bottomRoom] the one under the last page: the same whether the bars show or not
  * @param onTap A single tap on the page, [onLink] one on a link
  */
 @Composable
-fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, colors: PageColors, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -134,18 +135,19 @@ fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, on
         state.drawn
         tick
         val view = state.viewport ?: return@Canvas
-        drawPages(state, view, System.nanoTime())
-        state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first()), marks)) }
+        drawPages(state, colors, view, System.nanoTime())
+        state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
     }
 }
 
-private fun DrawScope.drawPages(state: DocumentState, view: Viewport, now: Long) {
+private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: Viewport, now: Long) {
     val softWidth = RenderPlan.softWidth(view.frame)
     val tiles = RenderPlan.tiles(view, extra = 0).groupBy { it.page }
     for (page in view.visiblePages()) {
         // A page that can't be drawn has its own surface instead of paper
         if (page in state.failures) continue
-        drawPage(state, page, view.rect(page), softWidth, tiles[page].orEmpty(), now)
+        val rect = view.rect(page)
+        drawPaper(colors, state.look(page), IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height)) { drawPage(state, it, page, rect, softWidth, tiles[page].orEmpty(), now) }
     }
 }
 
@@ -162,16 +164,15 @@ private fun DrawScope.drawMark(link: PageLink, page: PageRect, mark: Mark) {
 
 private fun Picture.alpha(now: Long): Float = ((now - born).toFloat() / CROSSFADE_NANOS).coerceIn(0f, 1f)
 
-private fun DrawScope.drawPage(state: DocumentState, page: Int, rect: PageRect, softWidth: Int, tiles: List<Piece.Tile>, now: Long) {
-    // The paper is the document's own, white in both themes (SPEC §6.4)
-    drawRect(Color.White, Offset(rect.left.toFloat(), rect.top.toFloat()), Size(rect.width.toFloat(), rect.height.toFloat()))
+private fun DrawScope.drawPage(state: DocumentState, print: Print, page: Int, rect: PageRect, softWidth: Int, tiles: List<Piece.Tile>, now: Long) {
+    fun put(image: ImageBitmap, at: IntOffset, size: IntSize, alpha: Float) = with(print) { draw(image, at, size, alpha) }
     val sharp = tiles.map { it to state.picture(it) }
     val complete = sharp.isNotEmpty() && sharp.all { (_, picture) -> picture != null && picture.alpha(now) == 1f }
     if (!complete) {
         for (piece in state.standIns(page, rect.width)) {
             val picture = state.picture(piece) ?: continue
             when (piece) {
-                is Piece.Soft -> drawImage(picture.image, dstOffset = IntOffset(rect.left, rect.top), dstSize = IntSize(rect.width, rect.height), alpha = if (piece.width == softWidth) picture.alpha(now) else 1f)
+                is Piece.Soft -> put(picture.image, IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height), if (piece.width == softWidth) picture.alpha(now) else 1f)
                 is Piece.Tile -> {
                     // Edges rounded each on its own, so neighbors meet without a line between them
                     val scale = rect.width.toDouble() / piece.pageWidth
@@ -179,13 +180,13 @@ private fun DrawScope.drawPage(state: DocumentState, page: Int, rect: PageRect, 
                     val top = rect.top + (piece.row * RenderPlan.TILE * scale).roundToInt()
                     val right = rect.left + ((piece.column * RenderPlan.TILE + picture.image.width) * scale).roundToInt()
                     val bottom = rect.top + ((piece.row * RenderPlan.TILE + picture.image.height) * scale).roundToInt()
-                    if (right > 0 && left < size.width && bottom > 0 && top < size.height) drawImage(picture.image, dstOffset = IntOffset(left, top), dstSize = IntSize(right - left, bottom - top))
+                    if (right > 0 && left < size.width && bottom > 0 && top < size.height) put(picture.image, IntOffset(left, top), IntSize(right - left, bottom - top), 1f)
                 }
             }
         }
     }
     for ((tile, picture) in sharp) {
-        if (picture != null) drawImage(picture.image, topLeft = Offset((rect.left + tile.column * RenderPlan.TILE).toFloat(), (rect.top + tile.row * RenderPlan.TILE).toFloat()), alpha = picture.alpha(now))
+        if (picture != null) put(picture.image, IntOffset(rect.left + tile.column * RenderPlan.TILE, rect.top + tile.row * RenderPlan.TILE), IntSize(picture.image.width, picture.image.height), picture.alpha(now))
     }
 }
 

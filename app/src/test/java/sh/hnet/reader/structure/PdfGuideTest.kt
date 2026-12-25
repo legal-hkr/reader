@@ -163,15 +163,56 @@ class PdfGuideTest {
 
     @Test
     fun aFileSpoiltAnywhereNeverThrows() {
-        for (name in listOf("guide", "guide-protected")) {
+        for ((name, step) in listOf("guide" to 5, "guide-protected" to 5, "pictures" to 37, "pictures-protected" to 5)) {
             val bytes = bytes(name)
-            for (at in bytes.indices step 5) {
+            for (at in bytes.indices step step) {
                 val structure = PdfStructure.read(ByteArraySource(bytes.copyOf().also { it[at] = (it[at] + 1).toByte() }), "haslo") ?: continue
                 PdfGuide(structure).run {
                     read()
                     for (page in 0..6) links(page)
+                    for (page in 0..12) pictures(page)
                 }
             }
         }
     }
+
+    /** pictures.pdf is made by Temp/Reader/test-data/obrazki.py, which prints where PDFium finds them; that one doesn't count what is clipped. */
+    @Test
+    fun findsThePictures() {
+        for ((name, password) in listOf("pictures" to null, "pictures-protected" to "haslo")) {
+            val guide = guide(bytes(name), password)
+            val found = List(14) { page -> guide.pictures(page).joinToString("; ") { box -> listOf(box.left, box.top, box.right, box.bottom).joinToString(" ") { said(it) } } }
+            assertEquals(
+                name,
+                listOf(
+                    // Orders within texts and comments don't count, nor does a mask
+                    "0.100 0.125 0.600 0.375",
+                    // On a turned page cut in half
+                    "0.250 0.167 0.750 0.667",
+                    // In a form within a form, cut by its frame
+                    "0.183 0.738 0.450 0.863",
+                    "0.250 0.750 0.333 0.875; 0.500 0.250 0.667 0.375; 0.000 0.900 0.100 1.000",
+                    // Written among the orders
+                    "0.100 0.700 0.300 0.900; 0.000 0.000 0.100 0.100",
+                    "0.000 0.750 1.000 1.000; 0.000 0.500 1.000 0.750; 0.000 0.250 1.000 0.500; 0.000 0.000 1.000 0.250",
+                    "",
+                    // Packed in the older ways
+                    "0.000 0.900 0.100 1.000",
+                    "0.100 0.900 0.200 1.000",
+                    "0.200 0.900 0.300 1.000",
+                    "0.300 0.900 0.400 1.000",
+                    // Written among the orders as text, and before a text of any bytes
+                    "0.400 0.900 0.500 1.000; 0.500 0.900 0.600 1.000",
+                    "0.600 0.900 0.700 1.000; 0.700 0.900 0.800 1.000",
+                    // No such page
+                    "",
+                ),
+                found,
+            )
+        }
+    }
+
+    /** The protection's key depends on the generation of the page's orders too. */
+    @Test
+    fun findsThePicturesOfAChangedProtectedPage() = assertEquals(listOf("0.100 0.125 0.600 0.375"), guide(bytes("pictures-generation")).pictures(0).map { box -> listOf(box.left, box.top, box.right, box.bottom).joinToString(" ") { said(it) } })
 }

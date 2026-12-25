@@ -14,7 +14,7 @@ data class DocumentInfo(val title: String? = null, val author: String? = null, v
 /**
  * The parts of a PDF that the system's component doesn't give (SPEC §7.3): what it says about itself, how it is protected; [PdfGuide] finds the table of contents and the links in it. A damaged file is searched for its objects. Everything that can't be read is simply missing. For one thread at a time.
  */
-class PdfStructure private constructor(private val input: PdfInput, private val password: String) {
+class PdfStructure private constructor(private val input: PdfInput, private val password: String, private val searches: Boolean) {
     enum class Protection {
         NONE,
 
@@ -74,6 +74,18 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         return null
     }
 
+    /** What the stream behind a reference holds; null when it is compressed in a way only pictures are, or unpacks to more than [most] bytes. */
+    fun content(value: PdfObject?, most: Long): ByteArray? = attempt {
+        var now = value
+        var number = 0
+        var steps = 0
+        while (now is PdfReference && steps++ < MOST_STEPS) {
+            number = now.number
+            now = load(number)
+        }
+        (now as? PdfStream)?.let { decode(it, number, most = most) }
+    }
+
     private fun load(number: Int): PdfObject? {
         objects[number]?.let { return it }
         var place = places.getOrElse(number) { 0 }
@@ -98,7 +110,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         is PdfString -> PdfString(encryption.decryptString(value.bytes, number, generation))
         is PdfArray -> PdfArray(value.items.map { decrypted(it, encryption, number, generation) })
         is PdfDictionary -> PdfDictionary(value.entries.mapValues { decrypted(it.value, encryption, number, generation) })
-        is PdfStream -> PdfStream(decrypted(value.dictionary, encryption, number, generation) as PdfDictionary, value.start)
+        is PdfStream -> PdfStream(decrypted(value.dictionary, encryption, number, generation) as PdfDictionary, value.start, value.generation)
         else -> value
     }
 
@@ -137,16 +149,22 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
     }
 
     /** A stream's content; null for a compression the structure of a file has no use for. */
-    private fun decode(stream: PdfStream, number: Int, encrypted: Boolean = true): ByteArray? {
+    private fun decode(stream: PdfStream, number: Int, encrypted: Boolean = true, most: Long = MOST_BYTES): ByteArray? {
         val length = (resolve(stream.dictionary["Length"]) as? PdfNumber)?.value?.toLong()?.takeIf { it in 0..MOST_BYTES && PdfParser(input, stream.start + it).take("endstream") }
             ?: (input.find("endstream", stream.start, stream.start + MOST_BYTES).takeIf { it >= 0 } ?: return null) - stream.start
         var bytes = input.bytes(stream.start, length.toInt())
-        if (encrypted) encryption?.let { bytes = it.decryptStream(bytes, number, 0) }
+        if (encrypted) encryption?.let { bytes = it.decryptStream(bytes, number, stream.generation) }
         val filters = list(stream.dictionary["Filter"])
         val parameters = list(stream.dictionary["DecodeParms"])
         for ((i, filter) in filters.withIndex()) {
-            if ((filter as? PdfName)?.value != "FlateDecode") return null
-            bytes = predicted(inflate(bytes), parameters.getOrNull(i) as? PdfDictionary) ?: return null
+            val options = parameters.getOrNull(i) as? PdfDictionary
+            bytes = when ((filter as? PdfName)?.value) {
+                "FlateDecode" -> predicted(inflate(bytes, most), options)
+                "LZWDecode" -> predicted(PdfFilters.lzw(bytes, early = (resolve(options?.get("EarlyChange")) as? PdfNumber)?.value != 0.0, most), options)
+                "ASCII85Decode" -> PdfFilters.ascii85(bytes)
+                "ASCIIHexDecode" -> PdfFilters.hexadecimal(bytes)
+                else -> null
+            } ?: return null
         }
         return bytes
     }
@@ -157,7 +175,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         else -> listOf(resolved)
     }
 
-    private fun inflate(bytes: ByteArray): ByteArray {
+    private fun inflate(bytes: ByteArray, most: Long): ByteArray {
         val inflater = Inflater()
         try {
             inflater.setInput(bytes)
@@ -172,7 +190,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
                 }
                 if (count == 0) break
                 out.write(buffer, 0, count)
-                if (out.size() > MOST_BYTES) throw PdfFormatException("A stream too long")
+                if (out.size() > most) throw PdfFormatException("A stream too long")
             }
             return out.toByteArray()
         } finally {
@@ -296,7 +314,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
 
     /** Searches the whole file for its objects, once: its tables are missing or wrong. */
     private fun rebuild(): Boolean {
-        if (rebuilt || input.size > MOST_SEARCHED) return false
+        if (!searches || rebuilt || input.size > MOST_SEARCHED) return false
         rebuilt = true
         places = LongArray(1024)
         objects.clear()
@@ -379,9 +397,13 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
     }
 
     companion object {
-        /** Reads what holds the file together; null when that can't be found. Never throws for what the file contains. */
-        fun read(source: ByteSource, password: String? = null): PdfStructure? = attempt {
-            val structure = PdfStructure(PdfInput(source), password.orEmpty())
+        /**
+         * Reads what holds the file together; null when that can't be found. Never throws for what the file contains.
+         *
+         * @param searches Whether all of a damaged file may be searched for its objects, which can take seconds
+         */
+        fun read(source: ByteSource, password: String? = null, searches: Boolean = true): PdfStructure? = attempt {
+            val structure = PdfStructure(PdfInput(source), password.orEmpty(), searches)
             if (attempt { structure.readTables() } == true) structure.unlock() else if (!structure.rebuild()) return null
             // The root of a protected file may be readable only with its password; of any other it has to be there
             if (structure.protection == Protection.CLOSED || structure.protection == Protection.UNKNOWN) return structure

@@ -30,6 +30,9 @@ class ReaderApplication : Application() {
     /** Whether documents are remembered, known at once in the same way. */
     val historyOn: StateFlow<Boolean?> by lazy { preferences.history.stateIn(appScope, SharingStarted.Lazily, null) }
 
+    /** Whether pages are dark unless a document has its own choice, known at once in the same way. */
+    val darkPages: StateFlow<Boolean?> by lazy { preferences.darkPages.stateIn(appScope, SharingStarted.Lazily, null) }
+
     private val lazyPreviews = lazy { Previews(files, engine) }
     val previews: Previews by lazyPreviews
 

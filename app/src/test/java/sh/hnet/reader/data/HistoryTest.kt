@@ -60,6 +60,7 @@ class HistoryTest {
     private val history = History({ dao }, grants, { on }, { on = it }, { ++time })
 
     private suspend fun open(fingerprint: String, address: String, page: Int = 0) = history.opened(OpenedDocument(fingerprint, address, "$address.pdf", 10), Place(page, 0.0, 0.0, 1.0), page)
+    private suspend fun place(fingerprint: String, address: String) = history.remembered(fingerprint, address)?.place
     private suspend fun listed() = history.entries.first().map { it.address }
 
     @Test
@@ -79,7 +80,7 @@ class HistoryTest {
         val a = dao.get("a")!!
         assertEquals("1.pdf", a.name)
         assertEquals(5, a.current)
-        assertEquals(Place(4, 0.5, 0.0, 2.0), history.place("a", "1"))
+        assertEquals(Place(4, 0.5, 0.0, 2.0), place("a", "1"))
     }
 
     @Test
@@ -87,7 +88,7 @@ class HistoryTest {
         open("a", "mail", page = 3)
         assertEquals(emptyList<String>(), listed())
         assertNull(dao.get("a")!!.name)
-        assertEquals(3, history.place("a", "mail")!!.page)
+        assertEquals(3, place("a", "mail")!!.page)
     }
 
     @Test
@@ -95,7 +96,7 @@ class HistoryTest {
         open("a", "1", page = 3)
         history.save("a", Place.START, 0)
         assertEquals(listOf("1"), listed())
-        assertEquals(Place.START, history.place("a", "1"))
+        assertEquals(Place.START, place("a", "1"))
         assertEquals(0, dao.get("a")!!.current)
         // Not listed: nothing is left of it, and nothing comes of opening it
         open("b", "mail", page = 3)
@@ -105,7 +106,7 @@ class HistoryTest {
         assertNull(dao.get("b"))
         // Read on from there
         history.save("b", Place(2, 0.0, 0.0, 1.0), 2)
-        assertEquals(2, history.place("b", "mail")!!.page)
+        assertEquals(2, place("b", "mail")!!.page)
     }
 
     @Test
@@ -120,7 +121,7 @@ class HistoryTest {
     @Test
     fun theSameDocumentElsewhereTakesItsEntryOver() = runBlocking {
         open("a", "old", page = 7)
-        assertEquals(7, history.place("a", "new")!!.page)
+        assertEquals(7, place("a", "new")!!.page)
         open("a", "new", page = 7)
         assertEquals(listOf("new"), listed())
         assertEquals(setOf("new"), grants.held)
@@ -129,7 +130,7 @@ class HistoryTest {
     @Test
     fun aChangedFileKeepsItsEntryAndPlace() = runBlocking {
         open("a", "1", page = 6)
-        assertEquals(6, history.place("changed", "1")!!.page)
+        assertEquals(6, place("changed", "1")!!.page)
         open("changed", "1", page = 6)
         assertEquals(listOf("1"), listed())
         assertNull(dao.get("a"))
@@ -180,7 +181,7 @@ class HistoryTest {
         history.save("a", Place(9, 0.0, 0.0, 1.0), 9)
         history.undo(removed)
         assertEquals(listOf("1"), listed())
-        assertEquals(9, history.place("a", "1")!!.page)
+        assertEquals(9, place("a", "1")!!.page)
     }
 
     @Test
@@ -190,12 +191,44 @@ class HistoryTest {
         history.save("a", Place.START, 0)
         history.undo(removed)
         assertEquals(listOf("1"), listed())
-        assertEquals(Place.START, history.place("a", "1"))
+        assertEquals(Place.START, place("a", "1"))
         // Without Undo nothing is left of it
         val again = history.remove("a")
         history.save("a", Place.START, 0)
         history.forget(again)
         assertEquals(emptyList<DocumentRecord>(), dao.all())
+    }
+
+    @Test
+    fun theLookOfADocumentGoesWithIt() = runBlocking {
+        open("a", "1", page = 4)
+        history.choose("a", true)
+        history.save("a", Place.START, 0)
+        assertEquals(true, history.remembered("a", "1")!!.dark)
+        // The file was changed; the screen asks first and opens it with what it learned
+        assertEquals(true, history.remembered("changed", "1")!!.dark)
+        history.opened(OpenedDocument("changed", "1", "1.pdf", 10, dark = true), Place.START, 0)
+        assertEquals(listOf(true), dao.all().map { it.dark })
+        val removed = history.remove("changed")
+        history.save("changed", Place(3, 0.0, 0.0, 1.0), 3)
+        history.undo(removed)
+        assertEquals(true, dao.get("changed")!!.dark)
+        history.choose("changed", null)
+        assertNull(dao.get("changed")!!.dark)
+    }
+
+    @Test
+    fun aLentFileKeepsOnlyWhatWasChosen() = runBlocking {
+        open("a", "mail")
+        history.choose("a", false)
+        history.save("a", Place(2, 0.0, 0.0, 1.0), 2)
+        history.save("a", Place.START, 0)
+        assertEquals(false, dao.get("a")!!.dark)
+        history.choose("a", null)
+        assertNull(dao.get("a"))
+        on = false
+        history.choose("a", true)
+        assertNull(dao.get("a"))
     }
 
     @Test
@@ -244,7 +277,7 @@ class HistoryTest {
     fun aBrokenDatabaseDoesNotGetInTheWay() = runBlocking {
         val broken = History({ error("damaged") }, grants, { on }, { on = it })
         broken.prepare()
-        assertNull(broken.place("a", "1"))
+        assertNull(broken.remembered("a", "1"))
         broken.save("a", Place.START, 0)
         assertEquals(emptyList<DocumentRecord>(), broken.entries.first())
         // What the user asked for is told when it fails, and nothing new is written then

@@ -40,6 +40,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -50,6 +51,7 @@ import sh.hnet.reader.document.DocumentGuide
 import sh.hnet.reader.document.DocumentSource
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.document.PageText
+import sh.hnet.reader.document.pixels
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
@@ -58,6 +60,7 @@ import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageEngine
 import sh.hnet.reader.pages.PageLayout
 import sh.hnet.reader.pages.PageLink
+import sh.hnet.reader.pages.PageLook
 import sh.hnet.reader.pages.Picture
 import sh.hnet.reader.pages.PictureKey
 import sh.hnet.reader.pages.Piece
@@ -77,10 +80,11 @@ import sh.hnet.reader.ui.components.ErrorDetails
  *
  * @param guide What leads around the document; closed with it
  * @param scope The view model's, on the main thread
+ * @param dark Whether its pages are dark from the first one on
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, private val opened: Long) : PageEngine.Client {
+class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
     private var layout = PageLayout.of(pageCount, ratio(firstSize))
 
@@ -119,8 +123,18 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** The part of the contents sheet used last; null until one is chosen. */
     var part by mutableStateOf<ContentsPart?>(null)
 
+    /** Dark pages (SPEC §6.4). */
+    var dark by mutableStateOf(dark)
+        private set
+
+    /** What [dark] will be as soon as the pages on the screen are ready for it. */
+    private var wantsDark by mutableStateOf(dark)
+
+    /** What of a page isn't turned over in dark pages; read only for them. */
+    private val looks = mutableStateMapOf<Int, PageLook>()
+
     /** The small pages a grid shows now, if one is open. */
-    private var thumbnails: Thumbnails? = null
+    private var thumbnails by mutableStateOf<Thumbnails?>(null)
 
     /** Pages that couldn't be drawn, with what the system said. */
     val failures = mutableStateMapOf<Int, ErrorDetails>()
@@ -200,6 +214,8 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         launch {
             snapshotFlow { viewport?.visiblePages() }.collectLatest { pages -> pages?.forEach { if (it !in links) links[it] = guide.links(it) } }
         }
+        // Asked anew after each page: one whose picture went away in the meantime comes again
+        launch { while (true) lookAt(snapshotFlow { pageToLookAt() }.filterNotNull().first()) }
     }
 
     init {
@@ -232,6 +248,51 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     private fun publish() {
         demand = shownLast?.let { Demand(it, moving, thumbnails) }
         engine.wake()
+    }
+
+    // Dark pages
+
+    /** Turns the dark pages on or off, all pages on the screen at once and without a blank one in between. */
+    fun darken(value: Boolean) {
+        if (wantsDark == value) return
+        wantsDark = value
+        scope.launch {
+            if (value) withTimeoutOrNull(PAGES_WAIT_MILLIS) { snapshotFlow { pageToLookAt(onlyVisible = true) }.first { it == null } }
+            if (wantsDark == value) dark = value
+        }
+    }
+
+    /** What is known of a page for dark pages, null until it is. */
+    fun look(page: Int): PageLook? = looks[page]
+
+    /** The next page drawn but not looked at: those on the screen first. */
+    private fun pageToLookAt(onlyVisible: Boolean = false): Int? {
+        drawn
+        if (!wantsDark) return null
+        val visible = viewport?.visiblePages() ?: return null
+        val others = if (onlyVisible) emptyList() else thumbnails?.shown?.toList().orEmpty() + listOf(visible.last + 1, visible.first - 1)
+        return (visible + others).firstOrNull { it !in looks && soft(it) != null }
+    }
+
+    private fun soft(page: Int): Picture? = viewport?.let { thumbnail(page, RenderPlan.softWidth(it.frame)) }
+
+    private suspend fun CoroutineScope.lookAt(page: Int) {
+        val pictures = async { guide.pictures(page) }
+        val soon = withTimeoutOrNull(LOOK_WAIT_MILLIS) { pictures.await() }
+        if (soon != null) return lookAt(page, soon)
+        // A file that takes long to read, a damaged one: print until then
+        looks[page] = PageLook.PLAIN
+        launch { lookAt(page, pictures.await()) }
+    }
+
+    /** Leaves the page unknown when its own picture has gone from memory: it is looked at once it is drawn again. */
+    private suspend fun lookAt(page: Int, pictures: List<PageBox>) {
+        if (pictures.isEmpty()) {
+            looks[page] = PageLook.PLAIN
+            return
+        }
+        val soft = soft(page)?.image?.asAndroidBitmap()
+        if (soft == null) looks.remove(page) else looks[page] = withContext(Dispatchers.Default) { PageLook.of(soft.pixels(), pictures) }
     }
 
     /** The pages a grid shows, [width] pixels wide and [ahead] more on both sides; null when it is gone. */
@@ -572,32 +633,33 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     fun standIns(page: Int, pageWidth: Int): List<Piece> =
         engine.pictures.keys { it.document == id && it.piece.page == page && (it.piece as? Piece.Tile)?.pageWidth != pageWidth }.map { it.piece }.sortedBy { it is Piece.Tile }
 
-    /** The document's color at a point of the screen, from the soft page in memory; white where that isn't drawn yet, null beside the paper. */
-    fun colorAt(x: Double, y: Double): PixelColor? {
+    /** The color shown at a point of the screen, from the soft page in memory; blank paper where that isn't drawn yet, null beside the paper. */
+    fun colorAt(x: Double, y: Double, colors: PageColors): PixelColor? {
         drawn
         val view = viewport ?: return null
         for (page in view.visiblePages()) {
             val rect = view.rect(page)
             if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue
             if (page in failures) return null
-            val image = picture(Piece.Soft(page, RenderPlan.softWidth(view.frame)))?.image?.asAndroidBitmap() ?: return PixelColor.White
-            val column = ((x - rect.left) / rect.width * image.width).toInt().coerceIn(0, image.width - 1)
-            val row = ((y - rect.top) / rect.height * image.height).toInt().coerceIn(0, image.height - 1)
-            return PixelColor(image[column, row])
+            val image = picture(Piece.Soft(page, RenderPlan.softWidth(view.frame)))?.image?.asAndroidBitmap() ?: return colors.paper
+            val across = (x - rect.left) / rect.width
+            val down = (y - rect.top) / rect.height
+            val color = image[(across * image.width).toInt().coerceIn(0, image.width - 1), (down * image.height).toInt().coerceIn(0, image.height - 1)]
+            return colors.shown(color, looks[page], across, down)
         }
         return null
     }
 
-    /** The paper a link's words are printed on: the color most of its box and of a narrow strip around it has; white where the page isn't drawn yet. */
-    fun paperOf(page: Int, box: PageBox): PixelColor {
-        val image = viewport?.let { picture(Piece.Soft(page, RenderPlan.softWidth(it.frame))) }?.image?.asAndroidBitmap() ?: return PixelColor.White
+    /** The paper a link's words are printed on, as it is shown: the color most of its box and of a narrow strip around it has; blank paper where the page isn't drawn yet. */
+    fun paperOf(page: Int, box: PageBox, shown: PageColors): PixelColor {
+        val image = viewport?.let { picture(Piece.Soft(page, RenderPlan.softWidth(it.frame))) }?.image?.asAndroidBitmap() ?: return shown.paper
         val strip = (box.bottom - box.top) / 4
         val colors = (0 until PAPER_ROWS).flatMap { row ->
             val y = ((box.top - strip + (box.bottom - box.top + 2 * strip) * (row + 0.5) / PAPER_ROWS) * image.height).toInt().coerceIn(0, image.height - 1)
             (0 until PAPER_COLUMNS).map { column -> image[((box.left + (box.right - box.left) * (column + 0.5) / PAPER_COLUMNS) * image.width).toInt().coerceIn(0, image.width - 1), y] }
         }
         // Shades that differ little, as in a scan, count as one
-        return PixelColor(colors.groupBy { it and 0xE0E0E0 }.values.maxBy { it.size }.first())
+        return shown.shown(colors.groupBy { it and 0xE0E0E0 }.values.maxBy { it.size }.first(), looks[page], (box.left + box.right) / 2, (box.top + box.bottom) / 2)
     }
 
     /** Height by width of a page as far as it is known. */
@@ -729,6 +791,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
         // Nor a jump for pages that take long: those come in as blank paper
         private const val PAGES_WAIT_MILLIS = 400L
+        private const val LOOK_WAIT_MILLIS = 400L
         private const val SOFT_HEIGHT = 4096.0
         private const val FAST_SCREENS = 3f
 

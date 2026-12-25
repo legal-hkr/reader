@@ -67,7 +67,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -80,6 +79,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -110,10 +110,11 @@ private val OVER_SHEET_LANDSCAPE = 24.dp
 /**
  * The ways to a place in the document (SPEC §6.10): its table of contents and its pages, chosen at the sheet's bottom edge, where the toolbar was. Opened with the contents when the document has them, later with the part used last.
  *
+ * @param pages The colors the document's pages are shown in
  * @param onJump A place was chosen; the sheet is on its way out
  */
 @Composable
-fun ContentsSheet(document: DocumentState, onJump: (Spot) -> Unit, onDismiss: () -> Unit) {
+fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> Unit, onDismiss: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -156,7 +157,7 @@ fun ContentsSheet(document: DocumentState, onJump: (Spot) -> Unit, onDismiss: ()
                                 else -> ContentsList(contents, remember(contents) { document.currentEntry }, jump)
                             }
                         }
-                        ContentsPart.PAGES -> PagesGrid(document, jump)
+                        ContentsPart.PAGES -> PagesGrid(document, pages, jump)
                     }
                 }
             }
@@ -252,7 +253,7 @@ private const val HIGHEST_PAGE = 2.0
 
 /** The document's pages as small pictures (SPEC §6.10.2), opened with the current one in the second row. */
 @Composable
-private fun PagesGrid(document: DocumentState, onJump: (Spot) -> Unit) {
+private fun PagesGrid(document: DocumentState, colors: PageColors, onJump: (Spot) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxWidth - GRID_SIDE * 2
         val columns = ((room + CELL_GAP) / (CELL + CELL_GAP)).toInt().coerceAtLeast(1)
@@ -278,7 +279,7 @@ private fun PagesGrid(document: DocumentState, onJump: (Spot) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(document.pageCount) { page -> PageCell(document, page, width, current = page == current) { onJump(Spot(page)) } }
+            items(document.pageCount) { page -> PageCell(document, colors, page, width, current = page == current) { onJump(Spot(page)) } }
         }
         val pages = document.pageCount
         val label = stringResource(R.string.label_number_of)
@@ -288,7 +289,7 @@ private fun PagesGrid(document: DocumentState, onJump: (Spot) -> Unit) {
 
 /** A page and its number; blank paper until it is drawn. */
 @Composable
-private fun PageCell(document: DocumentState, page: Int, width: Int, current: Boolean, onClick: () -> Unit) {
+private fun PageCell(document: DocumentState, pages: PageColors, page: Int, width: Int, current: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val ratio by remember(document, page) { derivedStateOf { document.ratio(page) } }
     val picture by remember(document, page, width) {
@@ -305,9 +306,11 @@ private fun PageCell(document: DocumentState, page: Int, width: Int, current: Bo
                 .fillMaxWidth(min(1.0, HIGHEST_PAGE / ratio).toFloat())
                 .aspectRatio((1 / ratio).toFloat())
                 .clip(PAGE_CORNER)
-                // The paper is the document's own, white in both themes
-                .background(if (failed) colors.surfaceContainer else Color.White)
-                .drawBehind { picture?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), alpha = alpha) } }
+                .drawBehind {
+                    if (failed) return@drawBehind drawRect(colors.surfaceContainer)
+                    val whole = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    drawPaper(pages, document.look(page), IntOffset.Zero, whole) { print -> picture?.let { with(print) { draw(it, IntOffset.Zero, whole, alpha) } } }
+                }
                 .border(if (current) 3.dp else 1.dp, if (current) colors.primary else colors.outlineVariant, PAGE_CORNER),
             contentAlignment = Alignment.Center,
         ) {

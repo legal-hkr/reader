@@ -163,4 +163,12 @@
     <string name="title_open_other_app">Otworzyć w innej aplikacji?</string>
     <string name="button_copy_address">Kopiuj adres</string>
     <string name="error_link_not_opened">Aplikacja nie otwiera takich linków.</string>
+
+    <!-- Dark pages and View (stage 3b) -->
+    <string name="title_view">Widok</string>
+    <string name="label_dark_pages">Ciemne strony</string>
+    <string name="desc_dark_pages">Jasny papier staje się ciemny</string>
+    <string name="desc_view_scope">Dotyczy tylko tego dokumentu.</string>
+    <string name="desc_reading_dark">ciemne strony</string>
+    <string name="desc_dark_pages_all">We wszystkich dokumentach, chyba że w panelu „Widok” wybrano inaczej.</string>
 </resources>

@@ -16,8 +16,8 @@ import kotlinx.coroutines.sync.withLock
 import sh.hnet.reader.Preferences
 import sh.hnet.reader.pages.Place
 
-/** A document that has just been opened. */
-class OpenedDocument(val fingerprint: String, val address: String, val name: String, val pageCount: Int)
+/** A document that has just been opened; [dark] as in [DocumentRecord]. */
+class OpenedDocument(val fingerprint: String, val address: String, val name: String, val pageCount: Int, val dark: Boolean? = null)
 
 /** What was taken out of the history, for Undo. The access to the files waits with it until [History.forget]. */
 class Removed internal constructor(internal val records: List<DocumentRecord>)
@@ -56,8 +56,8 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         prepared = true
     }
 
-    /** Where the document was left; for one that has changed since, where it was left before, at the same address. */
-    suspend fun place(fingerprint: String, address: String): Place? = attempt { (documents.get(fingerprint) ?: documents.at(address))?.place }
+    /** What is known of the document from before; for one that has changed since, what was known at the same address. */
+    suspend fun remembered(fingerprint: String, address: String): DocumentRecord? = attempt { documents.get(fingerprint) ?: documents.at(address) }
 
     /** Writes down that [document] was opened. It is listed when the system lets the app open it again. */
     suspend fun opened(document: OpenedDocument, place: Place, current: Int) = change {
@@ -74,7 +74,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
             record.address != null -> record.copy(openedAt = time)
             else -> record
         }
-        write(entry, former)
+        write(entry.copy(dark = document.dark), former)
         releaseUnlisted()
     }
 
@@ -85,7 +85,13 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         write(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time), null)
     }
 
-    /** A document that isn't listed is remembered for its place alone: at the beginning nothing is left of it. */
+    /** Writes down whether the pages of a document are dark, whatever Settings say; null when they decide again. */
+    suspend fun choose(fingerprint: String, dark: Boolean?) = change {
+        if (!isOn()) return@change
+        write((documents.get(fingerprint) ?: DocumentRecord.of(fingerprint, Place.START, 0, now())).copy(dark = dark), null)
+    }
+
+    /** A document that isn't listed is remembered for its place and look alone: at the beginning, with nothing chosen for it, nothing is left. */
     private suspend fun write(record: DocumentRecord, former: DocumentRecord?) {
         // While Undo is offered it has to know that the document was read back to its beginning
         val isNothing = record.isNothing && waiting.none { it.fingerprint == record.fingerprint }
@@ -126,7 +132,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     suspend fun undo(removed: Removed) = change {
         val back = removed.records.mapNotNull { record ->
             val newer = documents.get(record.fingerprint) ?: return@mapNotNull record
-            if (newer.address == null) newer.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt) else null
+            if (newer.address == null) newer.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt, dark = newer.dark ?: record.dark) else null
         }
         documents.put(back, null, MOST_LISTED, MOST)
         settle(removed)

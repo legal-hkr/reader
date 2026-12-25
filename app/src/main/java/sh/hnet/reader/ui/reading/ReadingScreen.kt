@@ -168,6 +168,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     var details by rememberSaveable { mutableStateOf(false) }
     var choosingPage by rememberSaveable { mutableStateOf(false) }
     var choosingPlace by rememberSaveable { mutableStateOf(false) }
+    var choosingView by rememberSaveable { mutableStateOf(false) }
     // As the file has it, so that a turn keeps the dialog
     var address by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbars = remember { SnackbarHostState() }
@@ -199,6 +200,13 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     // The start screen shows the place the document is left at
     LaunchedEffect(leaving) { if (leaving) model.keepPlace() }
     val flies = flights?.departure?.address == model.uri.toString()
+    // The document turns its pages over once they are ready for it; what stands in place of one keeps the app's colors
+    val dark = when (val state = model.state) {
+        is ReadingState.Ready -> state.document.dark
+        is ReadingState.Failed -> false
+        else -> model.dark == true
+    }
+    val pages = rememberPageColors(dark)
     val barsShown = model.barsShown || !ready
     SystemBars(barsShown || flies, onRevealed = { if (!model.barsShown) model.toggleBars() })
     // As over Gallery's photos: they fade in once the page has landed. By a tap they slide
@@ -206,9 +214,9 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val barsAlpha = Modifier.graphicsLayer { alpha = if (flies) 0f else landed }
 
     Box(Modifier.fillMaxSize().awakeWhileRead(ready && screenOn, screenOnMinutes.minutes)) {
-        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, side, topRoom, Modifier.fillMaxSize()) {
+        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, pages, side, topRoom, Modifier.fillMaxSize()) {
             when (val state = model.state) {
-                is ReadingState.Opening -> Opening(state.progress, side, topRoom)
+                is ReadingState.Opening -> PageTheme(dark) { Opening(state.progress, pages.paper.takeIf { model.dark != null }, side, topRoom) }
                 is ReadingState.Locked -> PasswordDialog(model.name.orEmpty(), state, onOpen = model::unlock, onDismiss = onClose)
                 is ReadingState.Failed -> {
                     val title = stringResource(R.string.title_cannot_open)
@@ -223,19 +231,21 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                             model.keepPlace()
                         }
                     }
-                    DocumentView(
-                        document, side, topRoom, bottomRoom,
-                        onTap = model::toggleBars,
-                        onLink = { link ->
-                            when (val target = link.target) {
-                                is LinkTarget.Inside -> ways.follow(target.spot)
-                                is LinkTarget.Address -> if (LinkAddress.of(target.text) != null) address = target.text else ways.say(R.string.error_link_not_opened)
-                                LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
-                            }
-                        },
-                    )
-                    PageStates(document, onShow = { error = it })
-                    DocumentScroller(document, Modifier.align(Alignment.TopEnd).padding(end = side, top = topRoom, bottom = bottomRoom))
+                    PageTheme(dark) {
+                        DocumentView(
+                            document, pages, side, topRoom, bottomRoom,
+                            onTap = model::toggleBars,
+                            onLink = { link ->
+                                when (val target = link.target) {
+                                    is LinkTarget.Inside -> ways.follow(target.spot)
+                                    is LinkTarget.Address -> if (LinkAddress.of(target.text) != null) address = target.text else ways.say(R.string.error_link_not_opened)
+                                    LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
+                                }
+                            },
+                        )
+                        PageStates(document, onShow = { error = it })
+                    }
+                    DocumentScroller(document, pages, Modifier.align(Alignment.TopEnd).padding(end = side, top = topRoom, bottom = bottomRoom))
                 }
             }
         }
@@ -249,7 +259,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
             AnimatedVisibility(visible = barsShown && ready && model.copying == null, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 val pages = (model.state as? ReadingState.Ready)?.document?.pageCount ?: 0
-                ReadingToolbar(actions, onContents = if (pages > 1) ({ choosingPlace = true }) else null, place.padding(bottom = TOOLBAR_GAP))
+                ReadingToolbar(actions, onContents = if (pages > 1) ({ choosingPlace = true }) else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 // The last percent stays on the card while it leaves
@@ -262,7 +272,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
-        if (choosingPlace) ContentsSheet(document, onJump = ways::jump, onDismiss = { choosingPlace = false })
+        if (choosingPlace) ContentsSheet(document, pages, onJump = ways::jump, onDismiss = { choosingPlace = false })
+        if (choosingView) ViewSheet(model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
         if (choosingPage) GoToPageDialog(
             document.currentPage,
             document.pageCount,
@@ -530,17 +541,17 @@ private fun SystemBars(shown: Boolean, onRevealed: () -> Unit) {
     DisposableEffect(controller) { onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) } }
 }
 
-/** A blank page at once; the loading shape only when it takes longer (SPEC §6.6). */
+/** A blank page at once; the loading shape only when it takes longer (SPEC §6.6). [paper]: null until it is known whether pages are dark. */
 @Composable
-private fun Opening(progress: Float?, side: Dp, topRoom: Dp) {
+private fun Opening(progress: Float?, paper: Color?, side: Dp, topRoom: Dp) {
     val late = rememberLate(300)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
+        if (paper != null) Canvas(Modifier.fillMaxSize()) {
             val width = size.width - 2 * side.toPx()
-            drawRect(Color.White, Offset(side.toPx(), topRoom.toPx()), Size(width, width * 1.4142f))
+            drawRect(paper, Offset(side.toPx(), topRoom.toPx()), Size(width, width * 1.4142f))
         }
         if (late) {
-            // On a surface of its own: the page under it is white in both themes
+            // On a surface of its own: the page under it may be white in the dark theme
             if (progress == null) ContainedLoadingIndicator()
             else Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) { CircularWavyProgressIndicator({ progress }, Modifier.padding(12.dp)) }
         }

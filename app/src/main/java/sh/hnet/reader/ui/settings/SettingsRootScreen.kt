@@ -18,6 +18,7 @@ import sh.hnet.reader.ui.components.formatCount
 fun SettingsRootScreen(onBack: () -> Unit, onOpenReading: () -> Unit, onOpenHistory: () -> Unit, onOpenLanguage: () -> Unit, onOpenBackup: () -> Unit, onOpenReset: () -> Unit, onOpenAbout: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as ReaderApplication
+    val darkPages by app.preferences.darkPages.collectAsStateWithLifecycle(false)
     val screenOn by app.preferences.screenOn.collectAsStateWithLifecycle(true)
     val history by app.preferences.history.collectAsStateWithLifecycle(true)
     val entries by app.entries.collectAsStateWithLifecycle()
@@ -26,7 +27,7 @@ fun SettingsRootScreen(onBack: () -> Unit, onOpenReading: () -> Unit, onOpenHist
     SettingsPage(title = stringResource(R.string.title_settings), onBack = onBack) {
         SettingsGroup {
             row { shapes ->
-                val reading = listOfNotNull(stringResource(R.string.desc_reading_continuous), if (screenOn) stringResource(R.string.desc_reading_screen_on) else null).joinToString()
+                val reading = listOfNotNull(stringResource(R.string.desc_reading_continuous), if (darkPages) stringResource(R.string.desc_reading_dark) else null, if (screenOn) stringResource(R.string.desc_reading_screen_on) else null).joinToString()
                 SettingsNavigationRow(shapes, R.drawable.ic_menu_book, stringResource(R.string.title_settings_reading), reading, onClick = onOpenReading)
             }
             row { shapes ->
