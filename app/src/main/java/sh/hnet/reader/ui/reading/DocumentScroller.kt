@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,8 +67,6 @@ private const val SAMPLES = 8
 /** Shorter documents are scrolled as quickly by the finger alone (SPEC §6.3.1). */
 private const val FEWEST_PAGES = 4
 
-/** From this many pages the number shows while scrolling, too. */
-private const val PAGES_WITH_NUMBER = 10
 private const val TICK_PAGES = 10
 private val BUBBLE_WIDTH = 232.dp
 private const val HIDE_AFTER_MILLIS = 1_500L
@@ -114,7 +111,7 @@ fun DocumentScroller(document: DocumentState, modifier: Modifier = Modifier) {
             modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (thumb() * track).roundToInt()) },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (dragging || document.pageCount >= PAGES_WITH_NUMBER) PageNumber(document, dragging)
+                if (dragging) PageNumber(document)
                 Box(
                     Modifier
                         .size(THUMB_TOUCH, THUMB_HEIGHT)
@@ -174,24 +171,24 @@ private fun thumbColor(document: DocumentState, down: () -> Double): Color {
     return color
 }
 
-/** "47 of 124": small while the pages scroll, larger and with the section while the thumb is dragged. Not a Surface: that one would keep touches from the page under it. */
+/** "47 of 124" and the section, only while the thumb is dragged (the owner, over SPEC §6.3.1): otherwise the top bar says it. Not a Surface: that one would keep touches from the page under it. */
 @Composable
-private fun PageNumber(document: DocumentState, dragging: Boolean) {
+private fun PageNumber(document: DocumentState) {
     val colors = MaterialTheme.colorScheme
-    val color = if (dragging) colors.onPrimaryContainer else colors.onSurface
     Column(
         Modifier
-            .background(if (dragging) colors.primaryContainer else colors.surfaceContainerHigh, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomEnd = 6.dp, bottomStart = 24.dp))
-            .then(if (dragging) Modifier.widthIn(max = BUBBLE_WIDTH).padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.padding(horizontal = 12.dp, vertical = 8.dp)),
+            .background(colors.primaryContainer, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomEnd = 6.dp, bottomStart = 24.dp))
+            .widthIn(max = BUBBLE_WIDTH)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Text(
             stringResource(R.string.label_number_of, document.currentPage + 1, document.pageCount),
-            style = (if (dragging) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge).copy(fontFeatureSettings = "tnum"),
-            color = color,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            color = colors.onPrimaryContainer,
             maxLines = 1,
         )
-        val section = if (dragging) document.currentEntry?.let { document.contents?.entries?.getOrNull(it)?.title } else null
-        if (section != null) Text(section, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val section = document.currentEntry?.let { document.contents?.entries?.getOrNull(it)?.title }
+        if (section != null) Text(section, style = MaterialTheme.typography.bodySmall, color = colors.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
