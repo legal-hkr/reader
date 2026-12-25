@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -17,20 +18,41 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the app that gives the file says about it; either may be missing. */
 class FileFacts(val name: String?, val size: Long?)
+
+/** What a quick look at a file of the history finds. */
+sealed interface Glance {
+    /** It can be read; [file] is the caller's to close. */
+    class Here(val file: DocumentFile) : Glance
+
+    /** Deleted, moved, on a card that was taken out, or not the app's to open any more. */
+    data object Gone : Glance
+
+    /** Nothing was learned in time, or the file would have to be fetched whole. */
+    data object Unknown : Glance
+}
 
 /** Reads the files other apps hand over (SPEC §7.2), writes copies where the user wants them. Nothing of a document stays with the app, except a copy made for another app, for a day. */
 class FileAccess(private val context: Context) {
     private val directory = File(context.cacheDir, "opening")
     private val shared = File(context.cacheDir, "share")
+
+    // As many threads as there are files looked at, but few for each app that gives them: one that doesn't answer can't hold up the files of the others
+    private val glancing by lazy { Executors.newCachedThreadPool { Thread(it, "glances").apply { isDaemon = true } } }
+    private val glances = ConcurrentHashMap<String, Semaphore>()
 
     /** At every start of the app: old copies made for other apps, and a file left when the process ended between creating it and taking its name away. */
     fun clean() {
@@ -74,6 +96,55 @@ class FileAccess(private val context: Context) {
             file?.close()
             throw e
         }
+    }
+
+    /**
+     * Whether the file is there, for the history: gives up after [wait] milliseconds and never reads a file that comes only as a stream (LOGIKA §5a, H6 and H7).
+     */
+    suspend fun glance(uri: Uri, wait: Long = GLANCE_MILLIS): Glance {
+        val signal = CancellationSignal()
+        val turns = glances.computeIfAbsent(uri.authority.orEmpty()) { Semaphore(4) }
+        return withTimeoutOrNull(wait) {
+            turns.acquire()
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { signal.cancel() }
+                // On a thread of its own: another app's answer can't be interrupted, only waited for no longer
+                glancing.execute {
+                    val glance = try {
+                        glanceNow(uri, signal)
+                    } finally {
+                        turns.release()
+                    }
+                    continuation.resume(glance) { _, late, _ -> (late as? Glance.Here)?.file?.close() }
+                }
+            }
+        } ?: Glance.Unknown
+    }
+
+    private fun glanceNow(uri: Uri, signal: CancellationSignal): Glance = try {
+        when (val file = context.contentResolver.openFileDescriptor(uri, "r", signal)) {
+            null -> Glance.Gone
+            else -> if (isSeekable(file)) {
+                Glance.Here(DocumentFile(file))
+            } else {
+                file.close()
+                Glance.Unknown
+            }
+        }
+    } catch (_: FileNotFoundException) {
+        Glance.Gone
+    } catch (_: SecurityException) {
+        Glance.Gone
+    } catch (_: IllegalArgumentException) {
+        Glance.Gone
+    } catch (_: Exception) {
+        Glance.Unknown
+    }
+
+    suspend fun isGone(uri: Uri, wait: Long = GLANCE_MILLIS): Boolean {
+        val glance = glance(uri, wait)
+        (glance as? Glance.Here)?.file?.close()
+        return glance is Glance.Gone
     }
 
     /** What tells this document from another one (LOGIKA §5): made of its size, its beginning and its end. */
@@ -213,6 +284,9 @@ class FileAccess(private val context: Context) {
 
     private companion object {
         const val MEMORY_LIMIT = 64L shl 20
+
+        /** What doesn't answer in this time isn't there to be shown, but may still open (SPEC §6.1.4). */
+        const val GLANCE_MILLIS = 2_000L
 
         /** Long enough for a mail to be written and sent with it. */
         const val SHARED_FOR_MILLIS = 24 * 60 * 60 * 1000L

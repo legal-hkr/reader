@@ -27,12 +27,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.ReaderApplication
+import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.DocumentFile
 import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.document.Paper
@@ -131,7 +133,14 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                 }
             }
         }
-        viewModelScope.launch { app.places.prepare() }
+        viewModelScope.launch { app.history.prepare() }
+        // Turned on while the document is open, from Settings over it: remembered from now on
+        viewModelScope.launch {
+            app.preferences.history.drop(1).collect { on ->
+                val document = (state as? ReadingState.Ready)?.document
+                if (on && document != null) keepOpening(document)
+            }
+        }
         open()
     }
 
@@ -175,7 +184,12 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
             if (e is CancellationException) throw e
             return
         }
-        if (another == fingerprint) return file.close()
+        if (another == fingerprint) {
+            file.close()
+            // Its access may be one that can be kept this time
+            (state as? ReadingState.Ready)?.let { keepOpening(it.document) }
+            return
+        }
         keepPlace()
         leaveDocument()
         state = ReadingState.Opening()
@@ -227,7 +241,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     /** Opens the file held. The place it was left at comes from before the process ended, or from an earlier reading (SPEC §4.3). */
     private suspend fun show(password: String?, began: Long) {
         val file = file ?: return
-        val place = saved ?: fingerprint?.let { app.places.place(it) }
+        val place = saved ?: fingerprint?.let { app.history.place(it, uri.toString()) }
         val screen = currentCoroutineContext().job
         // Not left half way: a document opened for a screen that has just gone still has to be closed
         val refusal = withContext(NonCancellable) {
@@ -245,8 +259,9 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                 }
                 if (screen.isActive) {
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, count, first, place, app.engine, viewModelScope, began)
+                    val document = DocumentState(source, count, first, place?.takeIf { it.page < count }, app.engine, viewModelScope, began)
                     state = ReadingState.Ready(document)
+                    keepOpening(document)
                     keepPlacesOf(document)
                 } else {
                     app.engine.post { source.close() }
@@ -271,7 +286,17 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         (state as? ReadingState.Ready)?.document?.close()
     }
 
-    // The place
+    // The history and the place
+
+    private fun keepOpening(document: DocumentState) {
+        val fingerprint = fingerprint ?: return
+        kept = null
+        val address = uri.toString()
+        val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount)
+        val place = document.place() ?: Place.START
+        val current = document.currentPage
+        app.appScope.launch { app.history.opened(opened, place, current) }
+    }
 
     private fun keepPlacesOf(document: DocumentState) {
         keeping?.cancel()
@@ -286,11 +311,13 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     /** Remembers where the reader is, also when the screen goes away. */
     fun keepPlace() {
-        val place = (state as? ReadingState.Ready)?.document?.place() ?: return
+        val document = (state as? ReadingState.Ready)?.document ?: return
+        val place = document.place() ?: return
+        val current = document.currentPage
         val fingerprint = fingerprint ?: return
         if (place == kept) return
         kept = place
-        app.appScope.launch { app.places.save(fingerprint, place) }
+        app.appScope.launch { app.history.save(fingerprint, place, current) }
     }
 
     // What More does

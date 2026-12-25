@@ -25,15 +25,20 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -52,15 +57,23 @@ import kotlinx.coroutines.flow.drop
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.about.WhatsNew
+import sh.hnet.reader.ui.components.ErrorDetails
+import sh.hnet.reader.ui.components.ErrorDetailsDialog
+import sh.hnet.reader.ui.components.LocalSnackbarLift
+import sh.hnet.reader.ui.components.Messages
 import sh.hnet.reader.ui.reading.ReadingScreen
 import sh.hnet.reader.ui.reading.ReadingViewModel
 import sh.hnet.reader.ui.settings.AboutScreen
 import sh.hnet.reader.ui.settings.AppLicenseScreen
+import sh.hnet.reader.ui.settings.BackupScreen
+import sh.hnet.reader.ui.settings.HistorySettingsScreen
 import sh.hnet.reader.ui.settings.LanguageScreen
 import sh.hnet.reader.ui.settings.LicensesScreen
+import sh.hnet.reader.ui.settings.ReadingSettingsScreen
 import sh.hnet.reader.ui.settings.ResetScreen
 import sh.hnet.reader.ui.settings.SettingsRootScreen
 import sh.hnet.reader.ui.settings.WhatsNewScreen
+import sh.hnet.reader.ui.start.StartScreen
 
 /** Whether a document is on the screen. Then it turns with the phone, as far as the system's rotation lock allows; the rest of the app is portrait (as Gallery's viewer). */
 @Stable
@@ -101,6 +114,13 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
     Orientation(turning, stack)
 
     val snackbars = remember { SnackbarHostState() }
+    // For messages that outlive the page they come from
+    val error = rememberSaveable(stateSaver = ErrorDetails.saver) { mutableStateOf<ErrorDetails?>(null) }
+    val messageScope = rememberCoroutineScope()
+    val show = stringResource(R.string.button_show)
+    val messages = remember(messageScope, show) { Messages(snackbars, messageScope, error, show) }
+    var snackbarHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     // After an update, once: "Updated to x.y.z" with What's new (as ComfyChair)
     val updatedTo = stringResource(R.string.whats_new_updated_snackbar)
     val whatsNew = stringResource(R.string.whats_new_title)
@@ -124,14 +144,14 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
     val spatial: FiniteAnimationSpec<IntOffset> = motion.defaultSpatialSpec()
     val effects: FiniteAnimationSpec<Float> = motion.defaultEffectsSpec()
     val fastEffects: FiniteAnimationSpec<Float> = motion.fastEffectsSpec()
-    val shift = with(LocalDensity.current) { 30.dp.roundToPx() }
+    val shift = with(density) { 30.dp.roundToPx() }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = {
             // Above the system's gesture line (the family's decision)
             SnackbarHost(snackbars, Modifier.navigationBarsPadding()) { data ->
-                Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
+                Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.onSizeChanged { snackbarHeight = with(density) { it.height.toDp() } }.padding(horizontal = 12.dp))
             }
         },
     ) { padding ->
@@ -156,7 +176,13 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
                     (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
             },
             entryProvider = entryProvider {
-                entry<Screen.Home> { PlaceholderScreen(stringResource(R.string.app_name), onOpenSettings = { stack.add(Screen.Settings) }, onOpenFile = { stack.add(Screen.Reading(it.toString())) }) }
+                entry<Screen.Home> {
+                    // Once: a second tap comes before the page has covered the first one's row
+                    val open: (Screen) -> Unit = { if (stack.lastOrNull() == Screen.Home) stack.add(it) }
+                    CompositionLocalProvider(LocalSnackbarLift provides if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp) {
+                        StartScreen(messages, onOpenSettings = { open(Screen.Settings) }, onOpen = { open(Screen.Reading(it.toString())) })
+                    }
+                }
                 entry<Screen.Reading> { screen ->
                     turning.Document()
                     ReadingScreen(
@@ -173,11 +199,17 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
                 entry<Screen.Settings> {
                     SettingsRootScreen(
                         onBack = back,
+                        onOpenReading = { stack.add(Screen.SettingsReading) },
+                        onOpenHistory = { stack.add(Screen.SettingsHistory) },
                         onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
+                        onOpenBackup = { stack.add(Screen.SettingsBackup) },
                         onOpenReset = { stack.add(Screen.SettingsReset) },
                         onOpenAbout = { stack.add(Screen.SettingsAbout) },
                     )
                 }
+                entry<Screen.SettingsReading> { ReadingSettingsScreen(onBack = back, messages) }
+                entry<Screen.SettingsHistory> { HistorySettingsScreen(onBack = back, messages) }
+                entry<Screen.SettingsBackup> { BackupScreen(onBack = back, messages) }
                 entry<Screen.SettingsAbout> {
                     AboutScreen(
                         onBack = back,
@@ -188,10 +220,11 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
                 }
                 entry<Screen.SettingsLicenses> { LicensesScreen(onBack = back) }
                 entry<Screen.SettingsLanguage> { LanguageScreen(onBack = back) }
-                entry<Screen.SettingsReset> { ResetScreen(onBack = back) }
+                entry<Screen.SettingsReset> { ResetScreen(onBack = back, messages) }
                 entry<Screen.SettingsWhatsNew> { WhatsNewScreen(onBack = back) }
                 entry<Screen.SettingsLicense> { AppLicenseScreen(onBack = back) }
             },
         )
     }
+    error.value?.let { ErrorDetailsDialog(it) { error.value = null } }
 }

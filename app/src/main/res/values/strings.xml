@@ -38,7 +38,6 @@
         <item quantity="other">Version %1$s, %2$d changes</item>
     </plurals>
     <string name="whats_new_updated_snackbar">Updated to %1$s</string>
-    <string name="msg_in_development">In development.</string>
     <!-- Reading (stage 1a) -->
     <string name="button_open_file">Open a file</string>
     <string name="label_page_of">Page %1$d of %2$d</string>
@@ -83,4 +82,61 @@
     <string name="label_created">Created</string>
     <string name="label_changed">Modified</string>
     <string name="label_opened_from">Opened from</string>
+
+    <!-- The start screen, History, Reading and Backup (stage 2a) -->
+    <string name="label_continue_reading">Continue reading</string>
+    <string name="title_earlier">Earlier</string>
+    <string name="label_page_of_when">Page %1$d of %2$d, %3$s</string>
+    <string name="label_pages_when">Pages: %1$d, %2$s</string>
+    <string name="label_day_today">today</string>
+    <string name="label_day_yesterday">yesterday</string>
+    <string name="label_file_unavailable_when">File unavailable, %1$s</string>
+    <string name="label_remove_from_history">Remove from history</string>
+    <string name="msg_removed_from_history">Removed from history</string>
+    <string name="button_undo">Undo</string>
+    <string name="title_file_gone">The file isn’t there</string>
+    <string name="msg_file_gone"><![CDATA[The file <b>%1$s</b> was deleted or moved, or it’s on a memory card that was removed. If it’s somewhere else, locate it. The reading position will be kept.]]></string>
+    <string name="button_locate_file">Locate the file</string>
+    <string name="button_clear_history">Clear history</string>
+    <string name="title_clear_history">Clear history?</string>
+    <string name="msg_clear_history">This will remove the list of documents (%1$s) and reading positions. The files themselves will stay unchanged.</string>
+    <string name="button_clear">Clear</string>
+    <string name="msg_empty_history">Recently opened documents will appear here</string>
+    <string name="msg_history_off">History is off</string>
+    <string name="error_history">Couldn’t change the history.</string>
+    <string name="error_setting_not_saved">Couldn’t save the setting.</string>
+    <string name="title_settings_reading">Reading</string>
+    <string name="desc_reading_continuous">Continuous view</string>
+    <string name="desc_reading_screen_on">screen stays on</string>
+    <string name="label_screen_on">Keep the screen on</string>
+    <string name="desc_screen_on">While reading, for up to 10 minutes after the last touch.</string>
+    <string name="desc_old_component">This phone doesn’t have the newer system component for documents. Password-protected files can’t be opened, and a double tap doesn’t find columns of text.</string>
+    <string name="title_settings_history">History</string>
+    <string name="desc_history">Documents: %1$s</string>
+    <string name="desc_history_off">Off</string>
+    <string name="label_remember_documents">Remember documents</string>
+    <string name="desc_remember_documents">The list of opened documents and reading positions. Only on this phone.</string>
+    <string name="msg_history_turned_off">History turned off and cleared</string>
+    <string name="desc_reset_history">The list of documents and reading positions stay as they are.</string>
+    <string name="msg_reset_history">The list of documents and reading positions will stay as they are.</string>
+    <string name="title_backup">Backup</string>
+    <string name="desc_backup_row">Settings in a JSON file</string>
+    <string name="msg_backup_intro">The backup contains the app’s settings. It doesn’t include the history or reading positions, because access to files can’t be moved to another phone.</string>
+    <string name="label_create_backup">Create a backup</string>
+    <string name="label_last_backup">Last backup: %s</string>
+    <string name="label_no_backup">No backup yet</string>
+    <string name="label_saving_backup">Saving…</string>
+    <string name="label_restore_backup">Restore from a backup</string>
+    <string name="desc_restore_backup">Replaces the settings</string>
+    <string name="msg_backup_saved"><![CDATA[Backup saved as <b>%s</b>]]></string>
+    <string name="error_backup_write"><![CDATA[Couldn’t write <b>%s</b>.]]></string>
+    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> isn’t a Reader backup.]]></string>
+    <string name="error_backup_newer">This backup was made by a newer version of Reader. Update the app to restore it.</string>
+    <string name="error_backup_unreadable"><![CDATA[Couldn’t read <b>%s</b>.]]></string>
+    <string name="title_restore_confirm">Restore this backup?</string>
+    <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – made on %2$s with version %3$s.]]></string>
+    <string name="msg_restore_replaces">The current settings will be replaced.</string>
+    <string name="msg_restore_clears_history">The history will be turned off and cleared.</string>
+    <string name="msg_restored">Settings restored</string>
+    <string name="error_restore">Couldn’t restore the backup.</string>
 </resources>

@@ -37,7 +37,6 @@
         <item quantity="other">Wersja %1$s, %2$d zmiany</item>
     </plurals>
     <string name="whats_new_updated_snackbar">Zaktualizowano do wersji %1$s</string>
-    <string name="msg_in_development">W budowie.</string>
     <!-- Reading (stage 1a) -->
     <string name="button_open_file">Otwórz plik</string>
     <string name="label_page_of">Strona %1$d z %2$d</string>
@@ -82,4 +81,61 @@
     <string name="label_created">Utworzono</string>
     <string name="label_changed">Zmieniono</string>
     <string name="label_opened_from">Otwarto z</string>
+
+    <!-- The start screen, History, Reading and Backup (stage 2a) -->
+    <string name="label_continue_reading">Czytaj dalej</string>
+    <string name="title_earlier">Wcześniej</string>
+    <string name="label_page_of_when">Strona %1$d z %2$d, %3$s</string>
+    <string name="label_pages_when">Strony: %1$d, %2$s</string>
+    <string name="label_day_today">dzisiaj</string>
+    <string name="label_day_yesterday">wczoraj</string>
+    <string name="label_file_unavailable_when">Plik niedostępny, %1$s</string>
+    <string name="label_remove_from_history">Usuń z historii</string>
+    <string name="msg_removed_from_history">Usunięto z historii</string>
+    <string name="button_undo">Cofnij</string>
+    <string name="title_file_gone">Pliku nie ma w tym miejscu</string>
+    <string name="msg_file_gone"><![CDATA[Plik <b>%1$s</b> został usunięty lub przeniesiony albo jest na wyjętej karcie pamięci. Jeśli jest gdzie indziej, wskaż go. Miejsce czytania pozostanie zapamiętane.]]></string>
+    <string name="button_locate_file">Wskaż plik</string>
+    <string name="button_clear_history">Wyczyść historię</string>
+    <string name="title_clear_history">Wyczyścić historię?</string>
+    <string name="msg_clear_history">Usunięte zostaną: lista dokumentów (%1$s) i miejsca czytania. Same pliki pozostaną bez zmian.</string>
+    <string name="button_clear">Wyczyść</string>
+    <string name="msg_empty_history">Tu pojawią się ostatnio otwierane dokumenty</string>
+    <string name="msg_history_off">Historia jest wyłączona</string>
+    <string name="error_history">Nie udało się zmienić historii.</string>
+    <string name="error_setting_not_saved">Nie udało się zapisać ustawienia.</string>
+    <string name="title_settings_reading">Czytanie</string>
+    <string name="desc_reading_continuous">Widok ciągły</string>
+    <string name="desc_reading_screen_on">ekran nie gaśnie</string>
+    <string name="label_screen_on">Nie wygaszaj ekranu</string>
+    <string name="desc_screen_on">Podczas czytania, do 10 minut od ostatniego dotknięcia.</string>
+    <string name="desc_old_component">Ten telefon nie ma nowszego składnika systemu do obsługi dokumentów. Nie można otwierać plików z hasłem, a podwójne stuknięcie nie rozpoznaje kolumn tekstu.</string>
+    <string name="title_settings_history">Historia</string>
+    <string name="desc_history">Dokumenty: %1$s</string>
+    <string name="desc_history_off">Wyłączona</string>
+    <string name="label_remember_documents">Zapamiętuj dokumenty</string>
+    <string name="desc_remember_documents">Lista otwartych dokumentów i miejsca czytania. Tylko w tym telefonie.</string>
+    <string name="msg_history_turned_off">Wyłączono i wyczyszczono historię</string>
+    <string name="desc_reset_history">Lista dokumentów i miejsca czytania pozostaną bez zmian.</string>
+    <string name="msg_reset_history">Lista dokumentów i miejsca czytania pozostaną bez zmian.</string>
+    <string name="title_backup">Kopia zapasowa</string>
+    <string name="desc_backup_row">Ustawienia w pliku JSON</string>
+    <string name="msg_backup_intro">Kopia obejmuje ustawienia aplikacji. Nie zawiera historii ani miejsc czytania, bo dostępu do plików nie można przenieść na inny telefon.</string>
+    <string name="label_create_backup">Utwórz kopię</string>
+    <string name="label_last_backup">Ostatnia kopia: %s</string>
+    <string name="label_no_backup">Nie utworzono jeszcze kopii</string>
+    <string name="label_saving_backup">Zapisywanie…</string>
+    <string name="label_restore_backup">Przywróć z kopii</string>
+    <string name="desc_restore_backup">Zastępuje ustawienia</string>
+    <string name="msg_backup_saved"><![CDATA[Zapisano kopię jako <b>%s</b>]]></string>
+    <string name="error_backup_write"><![CDATA[Nie udało się zapisać pliku <b>%s</b>.]]></string>
+    <string name="error_backup_not_ours"><![CDATA[Plik <b>%s</b> nie jest kopią zapasową tej aplikacji.]]></string>
+    <string name="error_backup_newer">Tę kopię utworzyła nowsza wersja aplikacji. Zaktualizuj aplikację, żeby ją przywrócić.</string>
+    <string name="error_backup_unreadable"><![CDATA[Nie udało się odczytać pliku <b>%s</b>.]]></string>
+    <string name="title_restore_confirm">Przywrócić tę kopię?</string>
+    <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – kopia z %2$s, wersja %3$s.]]></string>
+    <string name="msg_restore_replaces">Obecne ustawienia zostaną zastąpione.</string>
+    <string name="msg_restore_clears_history">Historia zostanie wyłączona i wyczyszczona.</string>
+    <string name="msg_restored">Przywrócono ustawienia</string>
+    <string name="error_restore">Nie udało się przywrócić kopii.</string>
 </resources>

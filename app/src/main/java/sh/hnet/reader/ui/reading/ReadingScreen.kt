@@ -97,11 +97,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import sh.hnet.reader.R
+import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.document.DOCUMENT_TYPE
 import sh.hnet.reader.document.DOCUMENT_TYPES
 import sh.hnet.reader.document.OpenProblem
@@ -148,10 +150,11 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
     val ready = model.state is ReadingState.Ready
+    val screenOn by (LocalContext.current.applicationContext as ReaderApplication).preferences.screenOn.collectAsStateWithLifecycle(true)
     val barsShown = model.barsShown || !ready
     SystemBars(barsShown)
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceDim).awakeWhileRead(ready)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceDim).awakeWhileRead(ready && screenOn)) {
         Box(Modifier.fillMaxSize()) {
             when (val state = model.state) {
                 is ReadingState.Opening -> Opening(state.progress, side, topRoom)
@@ -257,7 +260,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
 
 /** The screen doesn't go dark while the document is read: for as long as the user touches it now and then. */
 @Composable
-private fun Modifier.awakeWhileRead(ready: Boolean): Modifier {
+private fun Modifier.awakeWhileRead(on: Boolean): Modifier {
     var touches by remember { mutableIntStateOf(0) }
     var awake by remember { mutableStateOf(true) }
     // Coming back from another app counts as a touch
@@ -276,7 +279,7 @@ private fun Modifier.awakeWhileRead(ready: Boolean): Modifier {
         // Before the page and the bars see it, and without taking it from them
         awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) touches++ }
     }
-    return if (ready && awake) watched.keepScreenOn() else watched
+    return if (on && awake) watched.keepScreenOn() else watched
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package sh.hnet.reader.ui.reading
 
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -45,7 +46,7 @@ class ReaderActivity : ComponentActivity() {
 
     /** Another file in place of one that can't be read any more: in an entry of its own, as every document. */
     private fun openOther(uri: Uri) {
-        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DOCUMENT_TYPE).setClass(this, ReaderActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        startActivity(intent(this, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         finish()
     }
 
@@ -53,5 +54,10 @@ class ReaderActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // The same address by the system's rule of documents; its access is new, though
         if (intent.data == this.intent.data) model.openAgain()
+    }
+
+    companion object {
+        /** Opens a file in an entry of its own, or goes to the one it has. */
+        fun intent(context: Context, uri: Uri): Intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, DOCUMENT_TYPE).setClass(context, ReaderActivity::class.java)
     }
 }

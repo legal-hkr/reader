@@ -24,16 +24,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.launch
-import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.R
+import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.ui.components.ConfirmDestructiveDialog
 import sh.hnet.reader.ui.components.DestructiveButton
+import sh.hnet.reader.ui.components.Messages
 import sh.hnet.reader.ui.components.SettingsDescription
 import sh.hnet.reader.ui.components.SettingsGroup
 import sh.hnet.reader.ui.components.SettingsGroupHeader
 import sh.hnet.reader.ui.components.SettingsPage
 import sh.hnet.reader.ui.components.SettingsRadioRow
+import sh.hnet.reader.ui.reading.describe
 
 /** A language the app is translated into; an empty tag follows the system. */
 class AppLanguage(val tag: String, @param:StringRes val name: Int)
@@ -88,15 +91,17 @@ fun LanguageScreen(onBack: () -> Unit) {
  * language follows the system.
  */
 @Composable
-fun ResetScreen(onBack: () -> Unit) {
+fun ResetScreen(onBack: () -> Unit, messages: Messages) {
     val context = LocalContext.current
     val app = context.applicationContext as ReaderApplication
     val scope = rememberCoroutineScope()
     var confirming by rememberSaveable { mutableStateOf(false) }
     val done = stringResource(R.string.msg_defaults_restored)
+    val notRestored = stringResource(R.string.error_setting_not_saved)
     SettingsPage(title = stringResource(R.string.title_settings_reset), onBack = onBack) {
         SettingsGroupHeader(stringResource(R.string.title_settings))
         SettingsDescription(stringResource(R.string.desc_settings_reset))
+        SettingsDescription(stringResource(R.string.desc_reset_history))
         // A single destructive action: an outlined button in the error color (owner's decision)
         DestructiveButton(stringResource(R.string.button_restore_defaults), R.drawable.ic_history, { confirming = true }, Modifier.padding(top = 8.dp))
     }
@@ -104,12 +109,17 @@ fun ResetScreen(onBack: () -> Unit) {
         ConfirmDestructiveDialog(
             icon = R.drawable.ic_history,
             title = stringResource(R.string.title_confirm_restore_defaults),
-            text = AnnotatedString(stringResource(R.string.msg_confirm_restore_defaults)),
+            text = AnnotatedString(stringResource(R.string.msg_confirm_restore_defaults) + "\n\n" + stringResource(R.string.msg_reset_history)),
             confirmLabel = stringResource(R.string.button_restore),
             onConfirm = {
                 confirming = false
                 scope.launch {
-                    app.preferences.restoreDefaults()
+                    try {
+                        app.preferences.restoreDefaults()
+                    } catch (e: IOException) {
+                        messages.fail(notRestored, e.describe())
+                        return@launch
+                    }
                     Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
                     // Last: a language change recreates the activity
                     if (currentLanguageTag(context).isNotEmpty()) setLanguage(context, "")

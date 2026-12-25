@@ -78,6 +78,8 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
         render(held, bitmap, matrix)
     }
 
+    override fun lines(page: Int): List<Box> = select(held(page), 0, Int.MAX_VALUE)?.boxes.orEmpty()
+
     // The page is asked for anew every time: between two steps another one may have been drawn
     override fun text(page: Int): Sequence<PageText?> = readWords { from, until -> select(held(page), from, until) }.map { words -> words?.let { PageText(size(page), it) } }
 

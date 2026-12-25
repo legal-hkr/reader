@@ -2,6 +2,7 @@ package sh.hnet.reader.document
 
 import android.graphics.Bitmap
 import java.io.Closeable
+import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.Word
 
 /** The types of files the app opens, for the file picker; the manifest's filters say the same. */
@@ -26,6 +27,9 @@ interface DocumentSource : Closeable {
 
     /** Draws the part of the page that starts at [left], [top] and is as large as [bitmap], with the whole page [pageWidth] × [pageHeight] pixels large. The bitmap comes with paper on it. */
     fun draw(page: Int, bitmap: Bitmap, pageWidth: Int, pageHeight: Int, left: Int, top: Int)
+
+    /** The boxes of the page's lines of text, from one question to the system; none in a scan. */
+    fun lines(page: Int): List<Box>
 
     /** Reads the page's words, step by step: nulls while there is more to read, the text at last. */
     fun text(page: Int): Sequence<PageText?>
