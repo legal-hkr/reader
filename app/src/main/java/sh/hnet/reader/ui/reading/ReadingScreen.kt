@@ -4,14 +4,17 @@ package sh.hnet.reader.ui.reading
 
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.net.Uri
 import android.print.PrintManager
 import android.view.Window
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.slideInVertically
@@ -61,6 +64,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -115,6 +119,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -124,7 +130,10 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.document.DOCUMENT_TYPE
 import sh.hnet.reader.document.DOCUMENT_TYPES
+import sh.hnet.reader.document.LinkAddress
 import sh.hnet.reader.document.OpenProblem
+import sh.hnet.reader.pages.LinkTarget
+import sh.hnet.reader.pages.Spot
 import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.ErrorDetailsDialog
 import sh.hnet.reader.ui.components.Flights
@@ -158,8 +167,16 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     var error by rememberSaveable(stateSaver = ErrorDetails.saver) { mutableStateOf<ErrorDetails?>(null) }
     var details by rememberSaveable { mutableStateOf(false) }
     var choosingPage by rememberSaveable { mutableStateOf(false) }
+    var choosingPlace by rememberSaveable { mutableStateOf(false) }
+    // As the file has it, so that a turn keeps the dialog
+    var address by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val ways = rememberWays((model.state as? ReadingState.Ready)?.document, snackbars, scope)
+    val transition = LocalNavAnimatedContentScope.current.transition
+    // While the screen comes or goes, Back is about the screens
+    BackHandler(enabled = ways.canGoBack && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) { ways.back() }
     val actions = rememberActions(model, snackbars, onDetails = { details = true }, onSettings = onOpenSettings, onShow = { error = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         // The same file again: what has been given is a new right to read it
@@ -175,10 +192,9 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
     val ready = model.state is ReadingState.Ready
-    val preferences = (LocalContext.current.applicationContext as ReaderApplication).preferences
+    val preferences = (context.applicationContext as ReaderApplication).preferences
     val screenOn by preferences.screenOn.collectAsStateWithLifecycle(true)
     val screenOnMinutes by preferences.screenOnMinutes.collectAsStateWithLifecycle(Preferences.SCREEN_ON_MINUTES)
-    val transition = LocalNavAnimatedContentScope.current.transition
     val leaving = transition.targetState == EnterExitState.PostExit
     // The start screen shows the place the document is left at
     LaunchedEffect(leaving) { if (leaving) model.keepPlace() }
@@ -207,7 +223,17 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                             model.keepPlace()
                         }
                     }
-                    DocumentView(document, side, topRoom, bottomRoom, onTap = model::toggleBars)
+                    DocumentView(
+                        document, side, topRoom, bottomRoom,
+                        onTap = model::toggleBars,
+                        onLink = { link ->
+                            when (val target = link.target) {
+                                is LinkTarget.Inside -> ways.follow(target.spot)
+                                is LinkTarget.Address -> if (LinkAddress.of(target.text) != null) address = target.text else ways.say(R.string.error_link_not_opened)
+                                LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
+                            }
+                        },
+                    )
                     PageStates(document, onShow = { error = it })
                     DocumentScroller(document, Modifier.align(Alignment.TopEnd).padding(end = side, top = topRoom, bottom = bottomRoom))
                 }
@@ -222,7 +248,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             val place = Modifier.padding(start = side, end = side, bottom = room.calculateBottomPadding())
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
             AnimatedVisibility(visible = barsShown && ready && model.copying == null, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
-                ReadingToolbar(actions, place.padding(bottom = TOOLBAR_GAP))
+                val pages = (model.state as? ReadingState.Ready)?.document?.pageCount ?: 0
+                ReadingToolbar(actions, onContents = if (pages > 1) ({ choosingPlace = true }) else null, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 // The last percent stays on the card while it leaves
@@ -235,19 +262,101 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
-        if (!choosingPage) return@let
-        val scroll = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-        GoToPageDialog(
+        if (choosingPlace) ContentsSheet(document, onJump = ways::jump, onDismiss = { choosingPlace = false })
+        if (choosingPage) GoToPageDialog(
             document.currentPage,
             document.pageCount,
             onGo = {
                 choosingPage = false
-                scope.launch { document.goTo(it, scroll) }
+                ways.jump(Spot(it))
             },
             onDismiss = { choosingPage = false },
         )
     }
+    address?.let(LinkAddress::of)?.let { link ->
+        AddressDialog(
+            link,
+            onOpen = {
+                address = null
+                try {
+                    context.open(link)
+                } catch (_: ActivityNotFoundException) {
+                    ways.say(R.string.msg_no_browser)
+                } catch (_: SecurityException) {
+                    // An app that doesn't let others start it
+                    ways.say(R.string.msg_no_browser)
+                }
+            },
+            onDismiss = { address = null },
+        )
+    }
     error?.let { ErrorDetailsDialog(it) { error = null } }
+}
+
+/** The ways through the document from the reading screen: there, and back again (SPEC §6.8.3). */
+private class Ways(private val document: DocumentState?, private val snackbars: SnackbarHostState, private val scope: CoroutineScope, private val resources: Resources, private val motion: AnimationSpec<Float>) {
+    /** The message that offers the way back, while it shows. */
+    private var offer: Job? = null
+
+    val canGoBack: Boolean get() = document?.canGoBack == true
+
+    val canReturn: Boolean get() = document?.canReturn == true
+
+    /** To a place the user named: nothing to say about it. */
+    fun jump(spot: Spot) {
+        val document = document ?: return
+        // The message of a link followed before speaks of another way back
+        scope.launch { document.jumpTo(spot, motion, onLeft = ::withdraw) }
+    }
+
+    /** Where a link leads isn't known until it is followed. */
+    fun follow(spot: Spot) {
+        val document = document ?: return
+        scope.launch { document.jumpTo(spot, motion) { offerBack(resources.getString(R.string.label_page, spot.page + 1)) } }
+    }
+
+    private fun offerBack(message: String) {
+        offer?.cancel()
+        offer = scope.launch {
+            snackbars.currentSnackbarData?.dismiss()
+            if (snackbars.showSnackbar(message, actionLabel = resources.getString(R.string.button_jump_back), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) back()
+        }
+    }
+
+    fun back() {
+        val document = document ?: return
+        withdraw()
+        scope.launch { document.goBack(motion) }
+    }
+
+    /** There is nothing to go back to any more, or the user is on the way. */
+    fun withdraw() {
+        offer?.cancel()
+        offer = null
+    }
+
+    fun say(message: Int) {
+        scope.launch {
+            snackbars.currentSnackbarData?.dismiss()
+            snackbars.showSnackbar(resources.getString(message), duration = SnackbarDuration.Short)
+        }
+    }
+}
+
+@Composable
+private fun rememberWays(document: DocumentState?, snackbars: SnackbarHostState, scope: CoroutineScope): Ways {
+    val resources = LocalResources.current
+    val motion = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val ways = remember(document, snackbars, scope, resources, motion) { Ways(document, snackbars, scope, resources, motion) }
+    LaunchedEffect(ways) {
+        try {
+            snapshotFlow { ways.canReturn }.collect { if (!it) ways.withdraw() }
+        } finally {
+            // Another document has taken this one's place
+            ways.withdraw()
+        }
+    }
+    return ways
 }
 
 /** The items of More, and what the screen says when they are done. */

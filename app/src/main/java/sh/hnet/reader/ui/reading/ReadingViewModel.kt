@@ -37,13 +37,13 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.DocumentFile
+import sh.hnet.reader.document.DocumentGuide
 import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.document.Paper
 import sh.hnet.reader.document.openPdf
 import sh.hnet.reader.document.opensProtectedFiles
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.structure.DocumentInfo
-import sh.hnet.reader.structure.PdfStructure
 
 /** What the reading screen shows. */
 sealed interface ReadingState {
@@ -128,7 +128,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     init {
         // Asked for only when the system saves the screen
         handle.setSavedStateProvider(PLACE) {
-            val place = (state as? ReadingState.Ready)?.document?.place() ?: saved
+            val place = (state as? ReadingState.Ready)?.document?.placeToKeep()?.first ?: saved
             Bundle().apply {
                 if (place != null) {
                     putInt(PAGE, place.page)
@@ -236,13 +236,9 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         printable = false
     }
 
-    private suspend fun learnPrintable() {
-        val file = file ?: return
-        val copy = file.copy()
-        val password = password
-        // A file our own reader can't make out forbids nothing
-        val allowed = withContext(Dispatchers.IO) { copy.use { PdfStructure.read(it, password)?.mayPrint ?: true } }
-        if (this.file === file) printable = allowed
+    private suspend fun learnPrintable(document: DocumentState) {
+        val allowed = document.guide.mayPrint()
+        if ((state as? ReadingState.Ready)?.document === document) printable = allowed
     }
 
     /** What the system's print page takes the document from; it may outlive the screen. */
@@ -281,12 +277,18 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                     }
                 }
                 if (screen.isActive) {
+                    val guided = try {
+                        file.copy()
+                    } catch (e: Exception) {
+                        app.engine.post { source.close() }
+                        throw e
+                    }
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, count, first, place?.takeIf { it.page < count }, app.engine, viewModelScope, began)
+                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.takeIf { it.page < count }, app.engine, viewModelScope, began)
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
-                    viewModelScope.launch { learnPrintable() }
+                    viewModelScope.launch { learnPrintable(document) }
                 } else {
                     app.engine.post { source.close() }
                 }
@@ -317,8 +319,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         kept = null
         val address = uri.toString()
         val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount)
-        val place = document.place() ?: Place.START
-        val current = document.currentPage
+        val (place, current) = placeOf(document) ?: (Place.START to 0)
         app.appScope.launch { app.history.opened(opened, place, current) }
     }
 
@@ -333,11 +334,13 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         }
     }
 
+    /** At the beginning there is no place to remember, whatever the zoom. */
+    private fun placeOf(document: DocumentState): Pair<Place, Int>? = document.placeToKeep()?.let { if (document.isStart(it.first)) Place.START to 0 else it }
+
     /** Remembers where the reader is, also when the screen goes away. */
     fun keepPlace() {
         val document = (state as? ReadingState.Ready)?.document ?: return
-        val place = document.place() ?: return
-        val current = document.currentPage
+        val (place, current) = placeOf(document) ?: return
         val fingerprint = fingerprint ?: return
         if (place == kept) return
         kept = place
@@ -407,13 +410,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     suspend fun details(): DocumentDetails? {
         val document = (state as? ReadingState.Ready)?.document ?: return null
-        val file = file?.copy() ?: return null
-        val password = password
-        return withContext(Dispatchers.IO) {
-            file.use {
-                DocumentDetails(fileName, PdfStructure.read(it, password)?.info() ?: DocumentInfo(), document.pageCount, Paper.describe(document.firstSize), it.size, app.files.sourceOf(uri))
-            }
-        }
+        val size = file?.size ?: return null
+        val info = document.guide.info()
+        val source = withContext(Dispatchers.IO) { app.files.sourceOf(uri) }
+        return DocumentDetails(fileName, info, document.pageCount, Paper.describe(document.firstSize), size, source)
     }
 
     override fun onCleared() {

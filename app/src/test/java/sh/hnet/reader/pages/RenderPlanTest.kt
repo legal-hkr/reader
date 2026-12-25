@@ -10,12 +10,12 @@ class RenderPlanTest {
     private val frame = Frame(1280, 2856, 300, 400, 24.0)
 
     /** Does the work the plan asks for until it asks for nothing, as the queue would. */
-    private fun run(view: Viewport, moving: Boolean = false, tileLimit: Int = 27): List<Work> {
+    private fun run(view: Viewport, moving: Boolean = false, tileLimit: Int = 27, thumbnails: Thumbnails? = null): List<Work> {
         var current = view
         val had = HashSet<Piece>()
         val done = ArrayList<Work>()
         while (true) {
-            val work = RenderPlan.next(Demand(current, moving), { it in had }, { current.layout.isKnown(it) }, tileLimit) ?: return done
+            val work = RenderPlan.next(Demand(current, moving, thumbnails), { it in had }, { current.layout.isKnown(it) }, tileLimit) ?: return done
             done += work
             check(done.size < 1000) { "The plan never ends" }
             when (work) {
@@ -71,5 +71,18 @@ class RenderPlanTest {
     @Test
     fun nothingToDoWhenAllIsThere() {
         assertNull(RenderPlan.next(Demand(Viewport.at(PageLayout.of(1, 1.4), frame, Place.START), false), { true }, { true }, 27))
+    }
+
+    @Test
+    fun aGridOfPagesComesAfterWhatTheViewShows() {
+        val grid = Thumbnails(50..55, 340, ahead = 3)
+        assertEquals(listOf(50, 51, 52, 53, 54, 55, 56, 49, 57, 48, 58, 47), grid.pages(100))
+        assertEquals(listOf(0, 1, 2, 3), Thumbnails(0..1, 340, ahead = 3).pages(4))
+        val work = run(Viewport.at(PageLayout.of(100, 1.4142), frame, Place(10, 0.0, 0.0, 1.0)), thumbnails = grid)
+        assertEquals(grid.pages(100), work.filterIsInstance<Work.Draw>().map { it.piece }.filter { it is Piece.Soft && it.width == 340 }.map { it.page })
+        val first = work.indexOf(Work.Draw(Piece.Soft(50, 340)))
+        assertTrue(first < work.indexOf(Work.Draw(Piece.Soft(12, 320))))
+        assertTrue(work.indexOf(Work.Measure(50)) < first)
+        assertTrue(work.indexOfFirst { it is Work.Draw && it.piece is Piece.Tile } in 1 until first)
     }
 }

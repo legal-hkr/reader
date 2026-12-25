@@ -37,6 +37,21 @@ class TapsTest {
     }
 
     @Test
+    fun theSecondTapOnALinkRepeatsTheFirst() {
+        assertFalse(taps.repeats(900, 50f, 50f))
+        taps.followed(1000, 50f, 50f)
+        assertTrue(taps.repeats(1200, 60f, 50f))
+        assertEquals(Tap.NONE, tap(1200, stopped = true))
+        // Once only, and neither later nor elsewhere
+        assertFalse(taps.repeats(1250, 50f, 50f))
+        taps.followed(2000, 50f, 50f)
+        assertFalse(taps.repeats(2400, 50f, 50f))
+        taps.followed(3000, 50f, 50f)
+        assertFalse(taps.repeats(3100, 500f, 50f))
+        assertEquals(Tap.FIRST, tap(3100, x = 500f))
+    }
+
+    @Test
     fun aDragRightAfterATapLeavesItATap() {
         tap(1000)
         assertTrue(taps.pressed(1200, 50f, 50f))

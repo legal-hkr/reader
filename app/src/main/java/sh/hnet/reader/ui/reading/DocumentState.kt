@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
@@ -38,38 +39,48 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.reader.BuildConfig
+import sh.hnet.reader.document.DocumentGuide
 import sh.hnet.reader.document.DocumentSource
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.document.PageText
+import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
 import sh.hnet.reader.pages.Jump
+import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageEngine
 import sh.hnet.reader.pages.PageLayout
+import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.pages.Picture
 import sh.hnet.reader.pages.PictureKey
 import sh.hnet.reader.pages.Piece
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.pages.RenderPlan
+import sh.hnet.reader.pages.Spot
+import sh.hnet.reader.pages.Thumbnails
 import sh.hnet.reader.pages.Viewport
+import sh.hnet.reader.pages.WayBack
 import sh.hnet.reader.pages.Work
+import sh.hnet.reader.pages.linkUnder
 import sh.hnet.reader.text.ReadingColumn
 import sh.hnet.reader.ui.components.ErrorDetails
 
 /**
  * An open document and where the reader is in it. Lives in the view model, so a turn or another theme doesn't open the document again. Everything here belongs to the main thread, except [next] and [needed], which the engine calls on its own.
  *
+ * @param guide What leads around the document; closed with it
  * @param scope The view model's, on the main thread
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, private val opened: Long) : PageEngine.Client {
+class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
     private var layout = PageLayout.of(pageCount, ratio(firstSize))
 
@@ -77,13 +88,45 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     var viewport by mutableStateOf<Viewport?>(null)
         private set
 
-    /** The page a jump has led to, while the view stands there: near the end, or among low pages, another one may cover more of the screen. */
-    private var asked by mutableStateOf<Int?>(null)
+    /** Where a jump has led to, while the view stands there: near the end, or among low pages, another page may cover more of the screen. */
+    private var asked by mutableStateOf<Spot?>(null)
 
-    val currentPage by derivedStateOf { asked ?: viewport?.currentPage() ?: saved?.page?.coerceIn(0, pageCount - 1) ?: 0 }
+    val currentPage by derivedStateOf { asked?.page ?: viewport?.currentPage() ?: saved?.page?.coerceIn(0, pageCount - 1) ?: 0 }
+
+    /** The table of contents, an empty one when the document has none; null while it is being read. */
+    var contents by mutableStateOf<Contents?>(null)
+        private set
+
+    /** The entry of the contents that is being read (LOGIKA §5c, S4). */
+    val currentEntry by derivedStateOf { contents?.current(asked, viewport?.spotAt(READING_LINE)) }
+
+    // By pages: those that have been on the screen
+    private val links = HashMap<Int, List<PageLink>>()
+
+    /** The link a finger is on, with its page. */
+    var pressed by mutableStateOf<Pair<Int, PageLink>?>(null)
+
+    private val wayBack = WayBack()
+
+    /** Whether Back leads somewhere within the document: always, unless it stands at its beginning with no jump to take back. */
+    var canGoBack by mutableStateOf(false)
+        private set
+
+    /** Whether there is a jump to take back. */
+    var canReturn by mutableStateOf(false)
+        private set
+
+    /** The part of the contents sheet used last; null until one is chosen. */
+    var part by mutableStateOf<ContentsPart?>(null)
+
+    /** The small pages a grid shows now, if one is open. */
+    private var thumbnails: Thumbnails? = null
 
     /** Pages that couldn't be drawn, with what the system said. */
     val failures = mutableStateMapOf<Int, ErrorDetails>()
+
+    /** Those whose small picture for the grid couldn't: the page itself may still be fine. */
+    val thumbnailFailures = mutableStateSetOf<Int>()
 
     /** Grows with every new picture, so that drawing reads the memory again. */
     var drawn by mutableIntStateOf(0)
@@ -113,8 +156,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     /** What moves the page by itself, a fling or a jump: one at a time, and none under a finger. */
     private var motion: Job? = null
 
-    /** The page a jump goes to. */
-    private var target: Int? = null
+    /** Where a jump goes: the place, and the point that was asked for. */
+    private var target: Pair<Place, Spot?>? = null
+
+    /** What is to be done when the old place goes from the screen, until it has. */
+    private var leaving: (() -> Unit)? = null
 
     private var calm: Job? = null
 
@@ -129,6 +175,9 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     }
 
     fun place(): Place? = viewport?.let { view -> held?.copy(zoom = view.zoom) ?: view.place() } ?: saved
+
+    /** The place to open the document at next time, with its page: the one on the screen, or the one a jump is on its way to. */
+    fun placeToKeep(): Pair<Place, Int>? = target?.let { (place, spot) -> place to (spot?.page ?: place.page) } ?: place()?.let { it to currentPage }
 
     // For the engine's thread
 
@@ -145,19 +194,51 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     private var firstPieceLogged = false
     private var slowest = 0L
 
+    /** What is read around the document, for as long as it is open. */
+    private val reading = scope.launch {
+        launch { contents = guide.contents() }
+        launch {
+            snapshotFlow { viewport?.visiblePages() }.collectLatest { pages -> pages?.forEach { if (it !in links) links[it] = guide.links(it) } }
+        }
+    }
+
     init {
         engine.add(this)
     }
 
     private fun show(next: Viewport) {
         // An animation starts from an older view; sizes of pages may have been read since
-        viewport = if (next.layout === layout) next else next.with(layout)
+        val shown = if (next.layout === layout) next else next.with(layout)
+        viewport = shown
+        // Moved by the reader, not by a jump
+        if (jump == null) {
+            wayBack.readAt(shown.currentPage())
+            tellWayBack()
+        }
         publish()
     }
 
+    /** What is on the screen, or will be once the jump under way is over. */
+    private val shownLast: Viewport? get() = jump?.end(layout) ?: viewport
+
+    /** Whether [place] is the document's beginning. Not what the screen shows: turned, all of a short document may fit, with the place read before the turn still held. */
+    fun isStart(place: Place): Boolean = viewport?.isStart(place) ?: (place == Place.START)
+
+    private fun tellWayBack() {
+        canReturn = wayBack.last != null
+        canGoBack = canReturn || shownLast?.isAtStart == false
+    }
+
     private fun publish() {
-        demand = (jump?.end(layout) ?: viewport)?.let { Demand(it, moving) }
+        demand = shownLast?.let { Demand(it, moving, thumbnails) }
         engine.wake()
+    }
+
+    /** The pages a grid shows, [width] pixels wide and [ahead] more on both sides; null when it is gone. */
+    fun showThumbnails(shown: Thumbnails?) {
+        if (thumbnails == shown) return
+        thumbnails = shown
+        publish()
     }
 
     private fun setMoving(value: Boolean) {
@@ -174,10 +255,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         if (old?.frame == frame) return
         if (old == null) return show(Viewport.at(layout, frame, held ?: Place.START))
         // A jump is made in the old frame: in the new one it is over
-        target?.let {
+        target?.let { (place, spot) ->
+            leaving?.invoke()
             stopMoving()
-            held = old.topOf(it)
-            asked = it
+            held = place
+            asked = spot
         }
         val place = held ?: old.place()
         held = place
@@ -198,31 +280,73 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         return Offset((old.x - next.x).toFloat(), (old.y - next.y).toFloat())
     }
 
-    /** Goes to the beginning of [page] at the same zoom, in as short a moment however far it is: [Jump]. Called from the screen's scope, which has the clock for it. */
+    /** Goes to the beginning of [page] at the same zoom, as the scroller does when it is let go: no jump that could be taken back. */
     suspend fun goTo(page: Int, spec: AnimationSpec<Float>) {
+        val spot = Spot(page.coerceIn(0, pageCount - 1))
+        move(spot, spec, to = { it.placeOf(spot) }) { _, _ -> }
+    }
+
+    /** Goes to [spot], which the reader has asked for, and remembers the place left (SPEC §6.8.3); [onLeft] when there is something to go back to. */
+    suspend fun jumpTo(spot: Spot, spec: AnimationSpec<Float>, onLeft: () -> Unit = {}) {
+        val to = spot.copy(page = spot.page.coerceIn(0, pageCount - 1))
+        move(to, spec, to = { it.placeOf(to) }) { left, way ->
+            if (way.isAway) {
+                wayBack.left(left, way.end(layout).currentPage())
+                onLeft()
+            }
+        }
+    }
+
+    /** Back to the very line and zoom the last jump was made from, or without one to the beginning of the document. */
+    suspend fun goBack(spec: AnimationSpec<Float>) {
+        val step = wayBack.last
+        if (step == null) {
+            val start = Spot(0)
+            move(start, spec, to = { it.placeOf(start) }) { _, _ -> }
+            return
+        }
+        // On its side the phone has another zoom than upright: the line comes back at the one of now
+        move(null, spec, to = { if (it.frame.sideways == step.sideways) step.place else step.place.copy(zoom = it.zoom) }) { _, _ -> wayBack.forget() }
+    }
+
+    /**
+     * Moves to another place in as short a moment however far it is: [Jump]. Called from the screen's scope, which has the clock for it.
+     *
+     * @param asked The point that was asked for
+     * @param onLeave The old place goes from the screen now; not told when the move is stopped before that
+     */
+    private suspend fun move(asked: Spot?, spec: AnimationSpec<Float>, to: (Viewport) -> Place, onLeave: (WayBack.Step, Jump) -> Unit) {
         stopMoving()
         finishZoom()
         val start = viewport ?: return
-        val to = page.coerceIn(0, pageCount - 1)
-        val way = Jump(start, to)
+        val left = WayBack.Step(held?.copy(zoom = start.zoom) ?: start.place(), start.frame.sideways)
+        val place = to(start)
+        val way = Jump(start, place)
         val me = currentCoroutineContext().job
         motion = me
         // Stopped half way it stays where it is
         leavePlace()
-        target = to
+        target = place to asked
+        leaving = {
+            leaving = null
+            onLeave(left, way)
+            tellWayBack()
+        }
         flinging = true
         jump = way
+        tellWayBack()
         publish()
         try {
             // Never onto blank paper: the pages there are drawn while the old place still stands
             if (way.isFar) withTimeoutOrNull(PAGES_WAIT_MILLIS) { snapshotFlow { hasPages(way) }.first { it } }
+            leaving?.invoke()
             val from = start.progress
             val until = way.end(layout).progress
             animate(0f, 1f, animationSpec = spec) { part, _ ->
                 sweep = (from + (until - from) * part).coerceIn(0.0, 1.0)
                 show(way.at(layout, part.toDouble()))
             }
-            stand(to)
+            stand(place, asked)
         } finally {
             if (motion === me) stopped()
         }
@@ -237,12 +361,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         return end.visiblePages().all { it in failures || end.layout.isKnown(it) && hasPicture(it) }
     }
 
-    /** At the beginning of [page] until the reader moves: pages above it turning out to be higher or lower don't take it away from there. */
-    private fun stand(page: Int) {
+    /** At [place] until the reader moves: pages above it turning out to be higher or lower don't take it away from there. */
+    private fun stand(place: Place, spot: Spot?) {
         val view = viewport ?: return
-        val place = view.topOf(page)
         held = place
-        asked = page
+        asked = spot
         show(Viewport.at(layout, view.frame, place))
     }
 
@@ -262,9 +385,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     private fun stopped() {
         motion = null
         target = null
+        leaving = null
         jump = null
         sweep = null
         flinging = false
+        tellWayBack()
         setMoving(false)
     }
 
@@ -380,6 +505,13 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         }
     }
 
+    /** The link at a point of the screen, with its page; [least] pixels wide and high at least (SPEC §6.8.2). */
+    fun linkAt(at: Offset, least: Float): Pair<Int, PageLink>? {
+        val view = viewport ?: return null
+        val page = pageAt(view, at) ?: return null
+        return linkUnder(links[page].orEmpty(), view.rect(page), at.x.toDouble(), at.y.toDouble(), least.toDouble())?.let { page to it }
+    }
+
     private fun pageAt(view: Viewport, at: Offset): Int? = view.visiblePages().firstOrNull { page -> view.rect(page).let { at.y >= it.top && at.y < it.bottom } }
 
     private fun text(page: Int): Deferred<PageText?> = texts.getOrPut(page) {
@@ -422,6 +554,9 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     }
 
     fun close() {
+        // It would hold the document in memory for as long as the screen lives
+        reading.cancel()
+        guide.close()
         engine.remove(this)
         engine.post {
             source.close()
@@ -453,6 +588,25 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         return null
     }
 
+    /** The paper a link's words are printed on: the color most of its box and of a narrow strip around it has; white where the page isn't drawn yet. */
+    fun paperOf(page: Int, box: PageBox): PixelColor {
+        val image = viewport?.let { picture(Piece.Soft(page, RenderPlan.softWidth(it.frame))) }?.image?.asAndroidBitmap() ?: return PixelColor.White
+        val strip = (box.bottom - box.top) / 4
+        val colors = (0 until PAPER_ROWS).flatMap { row ->
+            val y = ((box.top - strip + (box.bottom - box.top + 2 * strip) * (row + 0.5) / PAPER_ROWS) * image.height).toInt().coerceIn(0, image.height - 1)
+            (0 until PAPER_COLUMNS).map { column -> image[((box.left + (box.right - box.left) * (column + 0.5) / PAPER_COLUMNS) * image.width).toInt().coerceIn(0, image.width - 1), y] }
+        }
+        // Shades that differ little, as in a scan, count as one
+        return PixelColor(colors.groupBy { it and 0xE0E0E0 }.values.maxBy { it.size }.first())
+    }
+
+    /** Height by width of a page as far as it is known. */
+    fun ratio(page: Int): Double = viewport?.layout?.ratio(page) ?: ratio(firstSize)
+
+    /** The best small picture of a page there is: the one [width] pixels wide, else any other of the whole page. */
+    fun thumbnail(page: Int, width: Int): Picture? =
+        picture(Piece.Soft(page, width)) ?: engine.pictures.keys { it.document == id && it.piece.page == page && it.piece is Piece.Soft }.firstNotNullOfOrNull { engine.pictures[it] }
+
     fun hasPicture(page: Int): Boolean = engine.pictures.keys { it.document == id && it.piece.page == page }.isNotEmpty()
 
     // On the engine's thread
@@ -468,13 +622,15 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
             ahead.size <= engine.tileLimit -> ahead
             else -> RenderPlan.tiles(view, extra = 0)
         }
-        return (soft + tiles).mapTo(HashSet()) { PictureKey(id, it) }
+        val small = demand?.thumbnails?.let { grid -> grid.pages(pageCount).map { Piece.Soft(it, grid.width) } }.orEmpty()
+        return (soft + tiles + small).mapTo(HashSet()) { PictureKey(id, it) }
     }
 
     override fun next(): Runnable? {
         val now = demand?.takeIf { active } ?: return null
         val visible = now.viewport.visiblePages()
-        if (sizes.isNotEmpty() && (sizes.size >= SIZES_AT_ONCE || measured.size == pageCount || sizes.keys.any { it in visible.first - 1..visible.last + 1 })) tellSizes()
+        val small = now.thumbnails?.pages(pageCount).orEmpty()
+        if (sizes.isNotEmpty() && (sizes.size >= SIZES_AT_ONCE || measured.size == pageCount || sizes.keys.any { it in visible.first - 1..visible.last + 1 } || small.any { it in sizes })) tellSizes()
         val work = RenderPlan.next(now, has = { it in skipped || PictureKey(id, it) in engine.pictures }, measured = { it in measured }, tileLimit = engine.tileLimit) ?: return null
         return when (work) {
             is Work.Measure -> Runnable { measure(work.page) }
@@ -512,7 +668,7 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
             bitmap.prepareToDraw()
             engine.pictures.put(PictureKey(id, piece), Picture(bitmap.asImageBitmap(), System.nanoTime()), bitmap.allocationByteCount.toLong())
             scope.launch {
-                failures.remove(piece.page)
+                if (isOfView(piece)) failures.remove(piece.page) else thumbnailFailures.remove(piece.page)
                 drawn++
             }
         } catch (e: Exception) {
@@ -545,8 +701,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     /** Not tried again while the document is open. Without a tile the page stays soft; without the soft page there is nothing to show. */
     private fun failed(piece: Piece, error: Throwable) {
         skipped += piece
-        if (piece is Piece.Soft) scope.launch { failures[piece.page] = ErrorDetails("", error.describe()) }
+        if (piece is Piece.Soft) scope.launch { if (isOfView(piece)) failures[piece.page] = ErrorDetails("", error.describe()) else thumbnailFailures += piece.page }
     }
+
+    /** Whether the page view shows it, not only a grid. */
+    private fun isOfView(piece: Piece): Boolean = piece !is Piece.Soft || viewport?.let { piece.width == RenderPlan.softWidth(it.frame) } != false
 
     /** Times only, in a debug build only: nothing about the document (LOGIKA §6). */
     private fun logTime(piece: Piece, began: Long) {
@@ -572,6 +731,11 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         private const val PAGES_WAIT_MILLIS = 400L
         private const val SOFT_HEIGHT = 4096.0
         private const val FAST_SCREENS = 3f
+
+        /** The part of the height below the top bar at which the reader is taken to read. */
+        private const val READING_LINE = 1.0 / 3
+        private const val PAPER_ROWS = 7
+        private const val PAPER_COLUMNS = 24
         private const val EDGE = 0.5f
         private const val CALM_AFTER_MILLIS = 150L
         private const val SIZES_AT_ONCE = 16

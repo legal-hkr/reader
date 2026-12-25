@@ -150,4 +150,18 @@
     <string name="error_print">Couldn’t print the file.</string>
     <string name="label_screen_on_time">Time since the last touch</string>
     <string name="value_minutes">%1$d min</string>
+
+    <!-- Contents, page previews, links and jumps (stage 3a) -->
+    <string name="tooltip_contents">Contents and pages</string>
+    <string name="label_contents">Contents</string>
+    <string name="label_pages">Pages</string>
+    <string name="msg_no_contents">This document has no table of contents</string>
+    <string name="content_description_expand">Expand</string>
+    <string name="content_description_collapse">Collapse</string>
+    <string name="label_page">Page %1$d</string>
+    <string name="button_jump_back">Go back</string>
+    <string name="title_open_browser">Open in the browser?</string>
+    <string name="title_open_other_app">Open in another app?</string>
+    <string name="button_copy_address">Copy address</string>
+    <string name="error_link_not_opened">The app doesn’t open links of this type.</string>
 </resources>

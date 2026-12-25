@@ -91,6 +91,24 @@ class HistoryTest {
     }
 
     @Test
+    fun atTheBeginningThePlaceIsTakenOut() = runBlocking {
+        open("a", "1", page = 3)
+        history.save("a", Place.START, 0)
+        assertEquals(listOf("1"), listed())
+        assertEquals(Place.START, history.place("a", "1"))
+        assertEquals(0, dao.get("a")!!.current)
+        // Not listed: nothing is left of it, and nothing comes of opening it
+        open("b", "mail", page = 3)
+        history.save("b", Place.START, 0)
+        assertNull(dao.get("b"))
+        open("b", "mail")
+        assertNull(dao.get("b"))
+        // Read on from there
+        history.save("b", Place(2, 0.0, 0.0, 1.0), 2)
+        assertEquals(2, history.place("b", "mail")!!.page)
+    }
+
+    @Test
     fun aLentFileKnownFromElsewhereMovesItsEntryUp() = runBlocking {
         open("a", "1")
         open("b", "2")
@@ -166,9 +184,24 @@ class HistoryTest {
     }
 
     @Test
+    fun undoKnowsOfReadingBackToTheBeginning() = runBlocking {
+        open("a", "1", page = 5)
+        val removed = history.remove("a")
+        history.save("a", Place.START, 0)
+        history.undo(removed)
+        assertEquals(listOf("1"), listed())
+        assertEquals(Place.START, history.place("a", "1"))
+        // Without Undo nothing is left of it
+        val again = history.remove("a")
+        history.save("a", Place.START, 0)
+        history.forget(again)
+        assertEquals(emptyList<DocumentRecord>(), dao.all())
+    }
+
+    @Test
     fun offMeansNothingIsKept() = runBlocking {
         open("a", "1")
-        open("b", "mail")
+        open("b", "mail", page = 1)
         val removed = history.turnOff()
         assertEquals(false, on)
         open("c", "3")

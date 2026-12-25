@@ -39,8 +39,8 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     private val changing = Mutex()
     private var prepared = false
 
-    // Addresses taken out whose Undo is still offered
-    private val waiting = ArrayList<String>()
+    // What was taken out and whose Undo is still offered
+    private val waiting = ArrayList<DocumentRecord>()
 
     /** The history, the document opened last first. */
     val entries: Flow<List<DocumentRecord>> = flow { emitAll(documents.listed()) }.retryWhen { _, attempt ->
@@ -74,14 +74,23 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
             record.address != null -> record.copy(openedAt = time)
             else -> record
         }
-        documents.put(listOf(entry), former, MOST_LISTED, MOST)
+        write(entry, former)
         releaseUnlisted()
     }
 
+    /** Writes down where a document is read; [Place.START] takes the place out, as if it had never been read (the owner). */
     suspend fun save(fingerprint: String, place: Place, current: Int) = change {
         if (!isOn()) return@change
         val time = now()
-        documents.put(listOf(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time)), null, MOST_LISTED, MOST)
+        write(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time), null)
+    }
+
+    /** A document that isn't listed is remembered for its place alone: at the beginning nothing is left of it. */
+    private suspend fun write(record: DocumentRecord, former: DocumentRecord?) {
+        // While Undo is offered it has to know that the document was read back to its beginning
+        val isNothing = record.isNothing && waiting.none { it.fingerprint == record.fingerprint }
+        if (isNothing) documents.remove(record.fingerprint)
+        documents.put(if (isNothing) emptyList() else listOf(record), former, MOST_LISTED, MOST)
     }
 
     /** Takes one document out, with its place. Each [Removed] ends with [undo] or [forget]. */
@@ -109,7 +118,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     }
 
     private fun takenOut(records: List<DocumentRecord>): Removed {
-        waiting += records.mapNotNull { it.address }
+        waiting += records
         return Removed(records)
     }
 
@@ -127,12 +136,13 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     suspend fun forget(removed: Removed) = change { settle(removed) }
 
     private suspend fun settle(removed: Removed) {
-        removed.records.forEach { waiting.remove(it.address) }
+        removed.records.forEach { waiting.remove(it) }
+        removed.records.forEach { if (documents.get(it.fingerprint)?.isNothing == true) documents.remove(it.fingerprint) }
         releaseUnlisted()
     }
 
     private suspend fun releaseUnlisted() {
-        val needed = documents.addresses().toSet() + waiting
+        val needed = documents.addresses().toSet() + waiting.mapNotNull { it.address }
         grants.kept().forEach { if (it !in needed) grants.release(it) }
     }
 

@@ -87,6 +87,12 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     /** How much of the way through the document is behind, from 0 to 1, evenly by pages (SPEC §6.3.1). */
     val progress: Double get() = atEnd.passed.let { if (it > 0) (passed / it).coerceIn(0.0, 1.0) else 0.0 }
 
+    /** The document stands at its beginning, or so little below it that going there would hardly be seen. */
+    val isAtStart: Boolean get() = y <= gap
+
+    /** The same of a [place] that may not be the one shown. */
+    fun isStart(place: Place): Boolean = place.page <= 0 && place.down * layout.ratio(0) * unit <= gap
+
     /** The same zoom at another [part] of the way: what [progress] says of the view given back. */
     fun atProgress(part: Double): Viewport {
         val end = atEnd
@@ -98,6 +104,26 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
 
     /** The place where [page] begins, at this zoom: with the gap before it under the top bar, as it stands between two pages. The first page has none. */
     fun topOf(page: Int): Place = if (page <= 0) Place(0, 0.0, x / unit, zoom) else Place(page - 1, 1.0, x / unit, zoom)
+
+    /**
+     * The place where [spot] stands under the top bar at this zoom, with the same gap over it as [topOf] leaves over a page. Sideways nothing changes, unless the spot lies outside the screen.
+     */
+    fun placeOf(spot: Spot): Place {
+        val page = spot.page.coerceIn(0, layout.count - 1)
+        val height = layout.ratio(page) * unit
+        val under = spot.down.coerceIn(0.0, 1.0) * height - gap
+        val top = topOf(page)
+        val seen = spot.across?.let { it * unit }?.takeIf { isWiderThanRoom && (it < x || it > x + frame.room) }
+        val across = if (seen != null) (seen - gap).coerceAtLeast(0.0) / unit else top.across
+        return if (under > 0) Place(page, under / height, across, zoom) else top.copy(across = across)
+    }
+
+    /** The point of the document at a [part] of the height below the top bar. */
+    fun spotAt(part: Double): Spot {
+        val at = y + part * (frame.height - frame.top)
+        val page = pageAt(at)
+        return Spot(page, ((at - pageTop(page)) / (layout.ratio(page) * unit)).coerceIn(0.0, 1.0))
+    }
 
     fun place(): Place {
         val page = pageAt(y)

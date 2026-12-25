@@ -1,5 +1,7 @@
 package sh.hnet.reader.structure
 
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDateTime
@@ -18,6 +20,13 @@ object PdfTexts {
         }
         // An escape says the language of what follows
         return text.replace(LANGUAGE, "").replace(CONTROL, " ").trim().ifEmpty { null }
+    }
+
+    /** An address: plain ASCII by the format, but some programs write other letters as they are, in UTF-8 or in one byte each. */
+    fun address(bytes: ByteArray): String = try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: CharacterCodingException) {
+        String(bytes, Charsets.ISO_8859_1)
     }
 
     private fun ByteArray.startsWith(vararg start: Int): Boolean = size >= start.size && start.indices.all { this[it].toInt() and 0xFF == start[it] }

@@ -10,11 +10,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -68,6 +71,7 @@ private const val FEWEST_PAGES = 4
 /** From this many pages the number shows while scrolling, too. */
 private const val PAGES_WITH_NUMBER = 10
 private const val TICK_PAGES = 10
+private val BUBBLE_WIDTH = 232.dp
 private const val HIDE_AFTER_MILLIS = 1_500L
 
 /**
@@ -95,8 +99,8 @@ fun DocumentScroller(document: DocumentState, modifier: Modifier = Modifier) {
         }
     }
     LaunchedEffect(document, dragging) {
-        // Every ten pages, until there is a table of contents to tick by
-        if (dragging) snapshotFlow { document.currentPage / TICK_PAGES }.drop(1).collect { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+        // At each new section, or every ten pages without a table of contents
+        if (dragging) snapshotFlow { if (document.contents?.isEmpty == false) document.currentEntry else document.currentPage / TICK_PAGES }.drop(1).collect { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) }
     }
 
     BoxWithConstraints(modifier.fillMaxHeight().clearAndSetSemantics {}) {
@@ -170,17 +174,24 @@ private fun thumbColor(document: DocumentState, down: () -> Double): Color {
     return color
 }
 
-/** "47 of 124": small while the pages scroll, larger while the thumb is dragged. Not a Surface: that one would keep touches from the page under it. */
+/** "47 of 124": small while the pages scroll, larger and with the section while the thumb is dragged. Not a Surface: that one would keep touches from the page under it. */
 @Composable
 private fun PageNumber(document: DocumentState, dragging: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Text(
-        stringResource(R.string.label_number_of, document.currentPage + 1, document.pageCount),
-        style = (if (dragging) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge).copy(fontFeatureSettings = "tnum"),
-        color = if (dragging) colors.onPrimaryContainer else colors.onSurface,
-        maxLines = 1,
-        modifier = Modifier
+    val color = if (dragging) colors.onPrimaryContainer else colors.onSurface
+    Column(
+        Modifier
             .background(if (dragging) colors.primaryContainer else colors.surfaceContainerHigh, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomEnd = 6.dp, bottomStart = 24.dp))
-            .then(if (dragging) Modifier.padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.padding(horizontal = 12.dp, vertical = 8.dp)),
-    )
+            .then(if (dragging) Modifier.widthIn(max = BUBBLE_WIDTH).padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.padding(horizontal = 12.dp, vertical = 8.dp)),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(
+            stringResource(R.string.label_number_of, document.currentPage + 1, document.pageCount),
+            style = (if (dragging) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge).copy(fontFeatureSettings = "tnum"),
+            color = color,
+            maxLines = 1,
+        )
+        val section = if (dragging) document.currentEntry?.let { document.contents?.entries?.getOrNull(it)?.title } else null
+        if (section != null) Text(section, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }

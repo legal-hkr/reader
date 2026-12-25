@@ -149,4 +149,18 @@
     <string name="error_print">Nie udało się wydrukować pliku.</string>
     <string name="label_screen_on_time">Czas od ostatniego dotknięcia</string>
     <string name="value_minutes">%1$d min</string>
+
+    <!-- Contents, page previews, links and jumps (stage 3a) -->
+    <string name="tooltip_contents">Spis treści i strony</string>
+    <string name="label_contents">Spis treści</string>
+    <string name="label_pages">Strony</string>
+    <string name="msg_no_contents">Ten dokument nie ma spisu treści</string>
+    <string name="content_description_expand">Rozwiń</string>
+    <string name="content_description_collapse">Zwiń</string>
+    <string name="label_page">Strona %1$d</string>
+    <string name="button_jump_back">Wróć</string>
+    <string name="title_open_browser">Otworzyć w przeglądarce?</string>
+    <string name="title_open_other_app">Otworzyć w innej aplikacji?</string>
+    <string name="button_copy_address">Kopiuj adres</string>
+    <string name="error_link_not_opened">Aplikacja nie otwiera takich linków.</string>
 </resources>

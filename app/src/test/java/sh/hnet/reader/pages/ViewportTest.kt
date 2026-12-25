@@ -1,6 +1,7 @@
 package sh.hnet.reader.pages
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +30,28 @@ class ViewportTest {
         for (part in listOf(0.0, 0.1, 0.33, 0.5, 0.77, 1.0)) assertEquals(part, start.atProgress(part).progress, 1e-6)
         assertEquals(250.0, start.atProgress(0.5).place().page.toDouble(), 2.0)
         assertEquals(0.0, Viewport.at(PageLayout.of(1, 0.6), portrait, Place.START).progress, 0.0)
+    }
+
+    @Test
+    fun knowsItsBeginning() {
+        for (zoom in listOf(0.5, 1.0, 3.0)) {
+            val view = Viewport.at(document, portrait, Place(20, 0.4, 0.1, zoom))
+            assertFalse(view.isAtStart)
+            // Where Back leads must count as the beginning, or it would never lead out
+            assertTrue(Viewport.at(document, portrait, view.placeOf(Spot(0))).isAtStart)
+        }
+        val start = Viewport.at(document, portrait, Place.START)
+        assertTrue(start.movedBy(0.0, 10.0).isAtStart)
+        assertFalse(start.movedBy(0.0, 200.0).isAtStart)
+        // Turned upright, three slides fit: the one read before the turn is still no beginning
+        val slides = PageLayout.of(3, 0.3)
+        val slide = Viewport.at(slides, landscape, Place(1, 0.5, 0.0, 1.0)).place()
+        val upright = Viewport.at(slides, portrait, slide)
+        assertTrue(upright.isAtStart)
+        assertFalse(upright.isStart(slide))
+        assertTrue(upright.isStart(upright.place()))
+        // All of it is on the screen
+        assertTrue(Viewport.at(PageLayout.of(1, 0.6), portrait, Place(0, 0.5, 0.0, 1.0)).isAtStart)
     }
 
     @Test
@@ -201,5 +224,37 @@ class ViewportTest {
         val pinched = start.zoomedTo(1.2, 1400.0, 640.0)
         val across = (1400.0 - start.rect(page).left) / start.rect(page).width
         assertEquals(1400.0, pinched.acrossOnScreen(across), 0.5)
+    }
+
+    @Test
+    fun aPlaceStandsUnderTheTopBarWithTheGapOverIt() {
+        val start = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        val view = Viewport.at(document, portrait, start.placeOf(Spot(123, 0.3, 0.8)))
+        assertEquals(portrait.top + portrait.gap, view.rect(123).top + 0.3 * view.rect(123).height, 1.5)
+        assertEquals(0.0, view.x, 0.0)
+        // At a page's top as the page itself
+        assertEquals(start.topOf(123), start.placeOf(Spot(123)))
+        assertEquals(start.topOf(499), start.placeOf(Spot(900)))
+        assertEquals(Place.START, Viewport.at(document, portrait, Place.START).placeOf(Spot(0, 0.0, 0.5)))
+    }
+
+    @Test
+    fun movesSidewaysOnlyToWhatIsOutsideTheScreen() {
+        val zoomed = Viewport.at(document, portrait, Place(20, 0.4, 0.3, 2.0))
+        assertEquals(0.3, zoomed.placeOf(Spot(30, 0.2, 0.5)).across, 1e-9)
+        assertEquals(0.3, zoomed.placeOf(Spot(30, 0.2)).across, 1e-9)
+        assertEquals(0.1 - portrait.gap * 2 / 2560, zoomed.placeOf(Spot(30, 0.2, 0.1)).across, 1e-9)
+        assertEquals(0.9 - portrait.gap * 2 / 2560, zoomed.placeOf(Spot(30, 0.2, 0.9)).across, 1e-9)
+    }
+
+    @Test
+    fun knowsWhatIsReadAtALine() {
+        val view = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        assertEquals(20, view.spotAt(0.0).page)
+        assertEquals(0.4, view.spotAt(0.0).down, 1e-6)
+        val third = view.spotAt(1.0 / 3)
+        assertEquals(20, third.page)
+        assertEquals(0.4 + (portrait.height - portrait.top) / 3.0 / (1280 * a4), third.down, 1e-6)
+        assertEquals(21, view.spotAt(0.9).page)
     }
 }

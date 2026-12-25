@@ -12,7 +12,7 @@ import kotlin.math.abs
 data class DocumentInfo(val title: String? = null, val author: String? = null, val created: Instant? = null, val modified: Instant? = null)
 
 /**
- * The parts of a PDF that the system's component doesn't give (SPEC §7.3): what it says about itself, how it is protected; later its table of contents. A damaged file is searched for its objects. Everything that can't be read is simply missing. For one thread at a time.
+ * The parts of a PDF that the system's component doesn't give (SPEC §7.3): what it says about itself, how it is protected; [PdfGuide] finds the table of contents and the links in it. A damaged file is searched for its objects. Everything that can't be read is simply missing. For one thread at a time.
  */
 class PdfStructure private constructor(private val input: PdfInput, private val password: String) {
     enum class Protection {
@@ -39,7 +39,10 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
     private val objects = object : LinkedHashMap<Int, PdfObject>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<Int, PdfObject>): Boolean = size > 256
     }
-    private val streams = HashMap<Int, ObjectStream?>()
+    // Read again when needed: unpacked they can be many times larger than the file
+    private val streams = object : LinkedHashMap<Int, ObjectStream?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, ObjectStream?>): Boolean = size > MOST_STREAMS
+    }
 
     /** An object stream's bytes, its objects' numbers and their places in it. */
     private class ObjectStream(val bytes: ByteArray, val numbers: IntArray, val offsets: IntArray)
@@ -48,6 +51,9 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         private set
 
     val mayPrint: Boolean get() = encryption?.mayPrint ?: true
+
+    /** The entry to everything in the document; null when it can't be read, or only with another password. */
+    val root: PdfDictionary? get() = if (protection == Protection.CLOSED || protection == Protection.UNKNOWN) null else attempt { resolve(trailer["Root"]) as? PdfDictionary }
 
     /** The document's title, author and dates. A date without a zone is taken as [zone]'s. */
     fun info(zone: ZoneId = ZoneId.systemDefault()): DocumentInfo {
@@ -387,7 +393,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         fun isPdf(source: ByteSource): Boolean = attempt { PdfInput(source).find("%PDF-", 0, HEADER_WITHIN + 5L) >= 0 } == true
 
         /** A file can hold anything: whatever goes wrong in reading it means only that this isn't there. */
-        private inline fun <T> attempt(block: () -> T): T? = try {
+        internal inline fun <T> attempt(block: () -> T): T? = try {
             block()
         } catch (_: PdfFormatException) {
             null
@@ -405,6 +411,7 @@ class PdfStructure private constructor(private val input: PdfInput, private val 
         private const val FREE = Long.MIN_VALUE
         private const val HEADER_WITHIN = 1024
         private const val MOST_STEPS = 32
+        private const val MOST_STREAMS = 32
         private const val MOST_OBJECTS = 8_388_607
         private const val MOST_BYTES = 32L shl 20
         private const val MOST_SEARCHED = 256L shl 20

@@ -21,7 +21,16 @@ sealed interface Work {
 }
 
 /** What a view wants drawn; published by the view, read by the queue. [moving]: a pinch or a fast fling, when sharp tiles would be stale before they are done (LOGIKA §1.2). */
-class Demand(val viewport: Viewport, val moving: Boolean)
+class Demand(val viewport: Viewport, val moving: Boolean, val thumbnails: Thumbnails? = null)
+
+/** The small pictures a grid of pages shows (SPEC §5.5): soft pages [width] pixels wide of the pages [shown], and [ahead] more of them before and after. */
+data class Thumbnails(val shown: IntRange, val width: Int, val ahead: Int) {
+    /** Of a document of [count] pages, in the order they are drawn in. */
+    fun pages(count: Int): List<Int> {
+        val seen = shown.toList()
+        return (seen + (1..ahead).flatMap { listOf(shown.last + it, shown.first - it) }).filter { it in 0 until count }
+    }
+}
 
 /**
  * The order of drawing (LOGIKA §1.2). There is no list of orders to cancel: after each piece the queue asks what is missing now, so a page that has left the screen is simply no longer asked for.
@@ -51,6 +60,14 @@ object RenderPlan {
         soft(visible)?.let { return it }
         val tiles = if (demand.moving) emptyList() else tiles(view, extra = 0)
         tiles.firstOrNull { !has(it) }?.let { return Work.Draw(it) }
+        demand.thumbnails?.let { grid ->
+            val pages = grid.pages(layout.count)
+            for (page in pages) {
+                if (!measured(page)) return Work.Measure(page)
+                val piece = Piece.Soft(page, grid.width)
+                if (layout.isKnown(page) && !has(piece)) return Work.Draw(piece)
+            }
+        }
         val range = view.visiblePages()
         val near = listOf(range.last + 1, range.first - 1).filter { it in 0 until layout.count }
         measure(near)?.let { return it }

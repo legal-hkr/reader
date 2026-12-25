@@ -35,6 +35,9 @@ data class DocumentRecord(
 ) {
     val place: Place get() = Place(page, down, across, zoom)
 
+    /** Neither an entry nor a place other than the beginning. */
+    val isNothing: Boolean get() = address == null && place == Place.START
+
     fun at(place: Place, current: Int, now: Long) = copy(page = place.page, down = place.down, across = place.across, zoom = place.zoom, current = current, usedAt = now)
 
     companion object {

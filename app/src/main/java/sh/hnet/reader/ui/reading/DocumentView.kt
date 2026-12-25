@@ -25,6 +25,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
@@ -56,6 +57,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.hnet.reader.pages.Frame
+import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.pages.PageRect
 import sh.hnet.reader.pages.Picture
 import sh.hnet.reader.pages.Piece
@@ -84,14 +86,17 @@ private const val COLUMN_TANGENT = 0.577f
  *
  * @param side The room kept free of a page at both edges as long as it isn't zoomed: the camera's
  * @param topRoom The room kept above the first page and under the top bar, [bottomRoom] the one under the last page: the same whether the bars show or not
- * @param onTap A single tap on the page
+ * @param onTap A single tap on the page, [onLink] one on a link
  */
 @Composable
-fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val tapped by rememberUpdatedState(onTap)
+    val followed by rememberUpdatedState(onLink)
+    // Which of them is seen on the document's own paper differs between themes and palettes
+    val marks = MaterialTheme.colorScheme.run { listOf(primaryFixedDim, inversePrimary, primaryContainer, onPrimaryFixedVariant, secondaryFixedDim, secondaryContainer, onSecondaryFixedVariant) }
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= TABLET_WIDTH_DP
     var size by remember { mutableStateOf(IntSize.Zero) }
     val measure = {
@@ -122,7 +127,7 @@ fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, on
             .clipToBounds()
             .overscroll(overscroll)
             .pointerInput(state, overscroll, zoomSpec, side) {
-                readingGestures(state, overscroll, onTap = { tapped() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
+                readingGestures(state, overscroll, onTap = { tapped() }, onLink = { followed(it) }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
             },
     ) {
         // Read here, so that a new picture and a step of the crossfade draw again without composing
@@ -130,6 +135,7 @@ fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, on
         tick
         val view = state.viewport ?: return@Canvas
         drawPages(state, view, System.nanoTime())
+        state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first()), marks)) }
     }
 }
 
@@ -140,6 +146,17 @@ private fun DrawScope.drawPages(state: DocumentState, view: Viewport, now: Long)
         // A page that can't be drawn has its own surface instead of paper
         if (page in state.failures) continue
         drawPage(state, page, view.rect(page), softWidth, tiles[page].orEmpty(), now)
+    }
+}
+
+/** On a link while a finger is on it. */
+private fun DrawScope.drawMark(link: PageLink, page: PageRect, mark: Mark) {
+    val room = MARK_ROOM.toPx()
+    for (box in link.boxes) {
+        val left = page.left + (box.left * page.width).toFloat() - room
+        val top = page.top + (box.top * page.height).toFloat() - room
+        val size = Size(((box.right - box.left) * page.width).toFloat() + 2 * room, ((box.bottom - box.top) * page.height).toFloat() + 2 * room)
+        drawRoundRect(mark.color, Offset(left, top), size, CornerRadius(MARK_CORNER.toPx()), blendMode = mark.blend)
     }
 }
 
@@ -173,9 +190,9 @@ private fun DrawScope.drawPage(state: DocumentState, page: Int, rect: PageRect, 
 }
 
 /**
- * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, a pinch that also moves, a tap, a double tap.
+ * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, a pinch that also moves, a tap, a double tap, a tap on a link, which waits for no second one.
  */
-private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, onTap: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
+private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, onTap: () -> Unit, onLink: (PageLink) -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
     val decay = splineBasedDecay<Offset>(this@readingGestures)
     val taps = Taps(viewConfiguration.doubleTapTimeoutMillis, DOUBLE_TAP_SLOP.toPx())
     // The bars wait for a second tap, so that a double tap doesn't blink them
@@ -196,10 +213,23 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
     awaitEachGesture {
         val down = awaitFirstDown()
         // A press stops a fling, and that is all it does. A double tap's zoom goes on under it to its end; it is no tap either
-        val stopped = state.flinging || state.zooming
-        if (taps.pressed(down.uptimeMillis, down.position.x, down.position.y)) waiting?.cancel()
-        if (!state.zooming) motion?.cancel()
-        state.stopMoving()
+        val repeated = taps.repeats(down.uptimeMillis, down.position.x, down.position.y)
+        val stopped = repeated || state.flinging || state.zooming
+        val second = taps.pressed(down.uptimeMillis, down.position.x, down.position.y)
+        if (second) waiting?.cancel()
+        val link = if (stopped || second) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
+        // Not at once: a drag may begin here
+        val marking = link?.let {
+            launch {
+                delay(MARK_AFTER_MILLIS)
+                state.pressed = it
+            }
+        }
+        var follows = false
+        if (!repeated) {
+            if (!state.zooming) motion?.cancel()
+            state.stopMoving()
+        }
         val tracker = VelocityTracker()
         tracker.addPointerInputChange(down)
         var travel = Offset.Zero
@@ -210,8 +240,11 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         fun moved() {
             if (dragging) return
             dragging = true
+            marking?.cancel()
+            state.pressed = null
             state.finishZoom()
             motion?.cancel()
+            state.stopMoving()
         }
         try {
             while (true) {
@@ -252,8 +285,11 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 }
                 if (dragging) change.consume()
             }
+            follows = link != null && !dragging && !up.isConsumed
         } finally {
             if (pinching) state.pinchEnded()
+            marking?.cancel()
+            if (!follows) state.pressed = null
         }
 
         // Taken over by the system (a back swipe, the swipe for the hidden bars): Compose lifts the finger with an event already consumed. Neither a tap nor a throw
@@ -268,6 +304,16 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     // Also without speed: it lets a stretched page go back
                     if (overscroll == null) state.fling(velocity, decay) else overscroll.applyToFling(velocity) { state.fling(it, decay) }
                 }
+            }
+            follows && link != null -> {
+                // Seen also when the tap was a quick one
+                state.pressed = link
+                taps.followed(up.uptimeMillis, up.position.x, up.position.y)
+                launch {
+                    delay(MARK_AFTER_MILLIS)
+                    if (state.pressed === link) state.pressed = null
+                }
+                onLink(link.second)
             }
             taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) single()
             else -> when (taps.lifted(up.uptimeMillis, up.position.x, up.position.y, stopped)) {
@@ -284,6 +330,12 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         }
     }
 }
+
+/** The least a link takes of the screen for a finger, both ways: a footnote's link is a single digit (SPEC §6.8.2). */
+private val LEAST_TOUCH = 32.dp
+private val MARK_ROOM = 2.dp
+private val MARK_CORNER = 4.dp
+private const val MARK_AFTER_MILLIS = 100L
 
 /** How far apart the taps of a double tap may be. */
 private val DOUBLE_TAP_SLOP = 48.dp
