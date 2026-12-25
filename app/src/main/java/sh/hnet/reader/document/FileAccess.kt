@@ -192,6 +192,23 @@ class FileAccess(private val context: Context) {
         false
     }
 
+    /** The document without its [password], for the system's print page, which can't ask for one. Only in memory, or above 64 MB in a file that has no name; the caller closes it. */
+    fun withoutPassword(file: DocumentFile, password: String): DocumentFile {
+        val target = if (file.size > MEMORY_LIMIT) namelessFile() else memoryFile()
+        try {
+            val pages = openPdf(file, password).use {
+                it.writeWithoutPassword(target.dup())
+                it.pageCount
+            }
+            val open = DocumentFile(target)
+            if (openPdf(open).use { it.pageCount } != pages) throw IOException("Not all pages were written")
+            return open
+        } catch (e: Exception) {
+            target.close()
+            throw e
+        }
+    }
+
     /** An address of the app's own for another app, when the document's own can't be passed on: a copy under [name], kept for a day. */
     suspend fun forOtherApps(file: DocumentFile, name: String): Uri = withContext(Dispatchers.IO) {
         val folder = File(shared, System.currentTimeMillis().toString())

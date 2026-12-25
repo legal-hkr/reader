@@ -6,6 +6,8 @@ import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -51,6 +54,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -59,10 +63,13 @@ import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.about.WhatsNew
 import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.ErrorDetailsDialog
+import sh.hnet.reader.ui.components.Flights
+import sh.hnet.reader.ui.components.LocalFlights
 import sh.hnet.reader.ui.components.LocalSnackbarLift
 import sh.hnet.reader.ui.components.Messages
 import sh.hnet.reader.ui.reading.ReadingScreen
 import sh.hnet.reader.ui.reading.ReadingViewModel
+import sh.hnet.reader.ui.reading.distance
 import sh.hnet.reader.ui.settings.AboutScreen
 import sh.hnet.reader.ui.settings.AppLicenseScreen
 import sh.hnet.reader.ui.settings.BackupScreen
@@ -145,6 +152,20 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
     val effects: FiniteAnimationSpec<Float> = motion.defaultEffectsSpec()
     val fastEffects: FiniteAnimationSpec<Float> = motion.fastEffectsSpec()
     val shift = with(density) { 30.dp.roundToPx() }
+    // Shared axis X between a page and the pages it opens
+    val forward = {
+        (slideInHorizontally(spatial) { shift } + fadeIn(effects)) togetherWith
+            (slideOutHorizontally(spatial) { -shift } + fadeOut(fastEffects))
+    }
+    val backward = {
+        (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
+            (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
+    }
+    // A document's page comes out of its picture on the start screen by itself (SPEC §5.3)
+    val still = EnterTransition.None togetherWith ExitTransition.None
+    val flights = remember { Flights() }
+    val window = LocalWindowInfo.current
+    val app = appContext as ReaderApplication
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -162,34 +183,40 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
             modifier = Modifier.fillMaxSize().padding(padding),
             // View models live as long as their page, not as long as the activity (as Contacts)
             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<NavKey>(), rememberViewModelStoreNavEntryDecorator()),
-            // Shared axis X between a page and the pages it opens
-            transitionSpec = {
-                (slideInHorizontally(spatial) { shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { -shift } + fadeOut(fastEffects))
-            },
-            popTransitionSpec = {
-                (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
-            },
-            predictivePopTransitionSpec = {
-                (slideInHorizontally(spatial) { -shift } + fadeIn(effects)) togetherWith
-                    (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
-            },
+            transitionSpec = { forward() },
+            popTransitionSpec = { backward() },
+            predictivePopTransitionSpec = { backward() },
             entryProvider = entryProvider {
                 entry<Screen.Home> {
                     // Once: a second tap comes before the page has covered the first one's row
                     val open: (Screen) -> Unit = { if (stack.lastOrNull() == Screen.Home) stack.add(it) }
-                    CompositionLocalProvider(LocalSnackbarLift provides if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp) {
-                        StartScreen(messages, onOpenSettings = { open(Screen.Settings) }, onOpen = { open(Screen.Reading(it.toString())) })
+                    // Never read: it keeps this screen under a page on its way for as long as that takes
+                    LocalNavAnimatedContentScope.current.transition.distance(flies = flights.departure != null)
+                    CompositionLocalProvider(LocalSnackbarLift provides if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp, LocalFlights provides flights) {
+                        StartScreen(
+                            messages,
+                            onOpenSettings = { open(Screen.Settings) },
+                            onOpen = {
+                                // Only where the page has the picture's proportions; else the family's transition
+                                if (stack.lastOrNull() == Screen.Home && window.containerSize.let { size -> size.height > size.width }) flights.depart(it.toString())
+                                open(Screen.Reading(it.toString()))
+                            },
+                        )
                     }
                 }
-                entry<Screen.Reading> { screen ->
+                entry<Screen.Reading>(
+                    metadata = { screen ->
+                        // The way back is the family's, following the finger. The page flying back into the card was tried and dropped (the owner, 25 Dec 2026): the card has another shape than the page, and it never fitted
+                        NavDisplay.transitionSpec { if (flights.departure?.address == screen.address) still else forward() }
+                    },
+                ) { screen ->
                     turning.Document()
                     ReadingScreen(
-                        viewModel(factory = ReadingViewModel.factory(appContext as ReaderApplication, screen.address.toUri())),
+                        viewModel(factory = ReadingViewModel.factory(app, screen.address.toUri())),
                         onClose = back,
                         onOpenOther = { stack[stack.lastIndex] = Screen.Reading(it.toString()) },
                         onOpenSettings = { stack.add(Screen.Settings) },
+                        flights = flights,
                     )
                 }
                 entry<Screen.Document> {

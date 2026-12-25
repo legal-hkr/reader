@@ -12,6 +12,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import sh.hnet.reader.data.DocumentRecord
 import sh.hnet.reader.pages.PageEngine
+import sh.hnet.reader.pages.PagePoint
 import sh.hnet.reader.pages.PageWindow
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.pages.Strip
@@ -31,7 +32,8 @@ sealed interface Preview {
     /** Not known yet, or not to be had: blank paper. */
     data object Blank : Preview
 
-    class Drawn(val image: ImageBitmap) : Preview
+    /** [start]: the point of the document at the picture's upper edge, for a window. */
+    class Drawn(val image: ImageBitmap, val start: PagePoint? = null) : Preview
 
     /** The file has a password. */
     data object Locked : Preview
@@ -45,14 +47,14 @@ sealed interface Preview {
 /** The pictures of the start screen: drawn when they are needed and kept only in memory, never written to the phone (SPEC §6.1.1). */
 class Previews(private val files: FileAccess, private val engine: PageEngine) {
     private data class Key(val fingerprint: String, val size: PreviewSize)
-    private class Kept(val image: ImageBitmap, val place: Place?)
+    private class Kept(val preview: Preview.Drawn, val place: Place?)
 
     private val kept = object : LruCache<Key, Kept>(LIMIT) {
-        override fun sizeOf(key: Key, value: Kept): Int = value.image.width * value.image.height * 4
+        override fun sizeOf(key: Key, value: Kept): Int = value.preview.image.width * value.preview.image.height * 4
     }
 
     /** What was drawn before, perhaps at an earlier place: shown until [look] has something newer. */
-    fun last(record: DocumentRecord, size: PreviewSize): Preview = kept[Key(record.fingerprint, size)]?.let { Preview.Drawn(it.image) } ?: Preview.Blank
+    fun last(record: DocumentRecord, size: PreviewSize): Preview = kept[Key(record.fingerprint, size)]?.preview ?: Preview.Blank
 
     /** Looks at the file and draws what isn't in memory. */
     suspend fun look(record: DocumentRecord, size: PreviewSize): Preview {
@@ -65,10 +67,10 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
         return file.use {
             val key = Key(record.fingerprint, size)
             val place = record.place.takeIf { size is PreviewSize.Window }
-            kept[key]?.takeIf { it.place == place }?.let { return Preview.Drawn(it.image) }
+            kept[key]?.takeIf { it.place == place }?.let { return it.preview }
             // In turns with the pages of open documents, and not at all once the row has gone from the screen
             val preview = engine.runInSteps(sequence<Preview?> { yield(draw(file, size, record.place)) })
-            if (preview is Preview.Drawn) kept.put(key, Kept(preview.image, place))
+            if (preview is Preview.Drawn) kept.put(key, Kept(preview, place))
             preview
         }
     }
@@ -77,11 +79,10 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
 
     private fun draw(file: DocumentFile, size: PreviewSize, place: Place): Preview = try {
         openPdf(file).use { source ->
-            val bitmap = when (size) {
+            when (size) {
                 is PreviewSize.Window -> window(source, size, place)
-                is PreviewSize.FirstPage -> firstPage(source, size)
+                is PreviewSize.FirstPage -> Preview.Drawn(firstPage(source, size).asImageBitmap())
             }
-            Preview.Drawn(bitmap.asImageBitmap())
         }
     } catch (_: SecurityException) {
         // Said only of a password
@@ -103,7 +104,7 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     }
 
     /** The gaps between pages stay see-through. */
-    private fun window(source: DocumentSource, size: PreviewSize.Window, place: Place): Bitmap {
+    private fun window(source: DocumentSource, size: PreviewSize.Window, place: Place): Preview.Drawn {
         val heights = HashMap<Int, Int>()
         fun heightOf(page: Int): Int = heights.getOrPut(page) { source.size(page).let { (it.height.toDouble() / it.width * size.width).roundToInt().coerceAtLeast(1) } }
 
@@ -118,7 +119,7 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
             canvas.drawBitmap(part, 0f, strip.at.toFloat(), null)
             part.recycle()
         }
-        return whole
+        return Preview.Drawn(whole.asImageBitmap(), strips.firstOrNull()?.let { PagePoint(it.page, it.top.toDouble() / it.pageHeight) })
     }
 
     /** A picture that cuts a line is better than none. */

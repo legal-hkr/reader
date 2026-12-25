@@ -23,8 +23,8 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ui.components.MenuItem
 import sh.hnet.reader.ui.components.TooltipIconButton
 
-/** The items of More (SPEC §6.11). */
-class MoreActions(val onSaveCopy: () -> Unit, val onShare: () -> Unit, val onOpenElsewhere: () -> Unit, val onDetails: () -> Unit, val onSettings: () -> Unit)
+/** The items of More (SPEC §6.11). [onPrint]: null when the document can't be printed. */
+class MoreActions(val onSaveCopy: () -> Unit, val onShare: () -> Unit, val onOpenElsewhere: () -> Unit, val onPrint: (() -> Unit)?, val onDetails: () -> Unit, val onSettings: () -> Unit)
 
 /** The document's tools at the bottom of the reading screen (SPEC §5.2): only those that already work. */
 @Composable
@@ -47,9 +47,11 @@ fun ReadingToolbar(actions: MoreActions, modifier: Modifier = Modifier) {
 private fun MoreMenu(expanded: Boolean, actions: MoreActions, onDismiss: () -> Unit) {
     DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 3)) {
-            MenuItem(stringResource(R.string.menu_save_copy), R.drawable.ic_save, 0, 3) { onDismiss(); actions.onSaveCopy() }
-            MenuItem(stringResource(R.string.menu_share), R.drawable.ic_share, 1, 3) { onDismiss(); actions.onShare() }
-            MenuItem(stringResource(R.string.menu_open_elsewhere), R.drawable.ic_open_in_new, 2, 3) { onDismiss(); actions.onOpenElsewhere() }
+            val count = if (actions.onPrint == null) 3 else 4
+            MenuItem(stringResource(R.string.menu_save_copy), R.drawable.ic_save, 0, count) { onDismiss(); actions.onSaveCopy() }
+            MenuItem(stringResource(R.string.menu_share), R.drawable.ic_share, 1, count) { onDismiss(); actions.onShare() }
+            if (actions.onPrint != null) MenuItem(stringResource(R.string.menu_print), R.drawable.ic_print, 2, count) { onDismiss(); actions.onPrint() }
+            MenuItem(stringResource(R.string.menu_open_elsewhere), R.drawable.ic_open_in_new, count - 1, count) { onDismiss(); actions.onOpenElsewhere() }
         }
         Spacer(Modifier.height(MenuDefaults.GroupSpacing))
         DropdownMenuGroup(shapes = MenuDefaults.groupShape(1, 3)) {

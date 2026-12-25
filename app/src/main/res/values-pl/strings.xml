@@ -108,7 +108,7 @@
     <string name="desc_reading_continuous">Widok ciągły</string>
     <string name="desc_reading_screen_on">ekran nie gaśnie</string>
     <string name="label_screen_on">Nie wygaszaj ekranu</string>
-    <string name="desc_screen_on">Podczas czytania, do 10 minut od ostatniego dotknięcia.</string>
+    <string name="desc_screen_on">Podczas czytania.</string>
     <string name="desc_old_component">Ten telefon nie ma nowszego składnika systemu do obsługi dokumentów. Nie można otwierać plików z hasłem, a podwójne stuknięcie nie rozpoznaje kolumn tekstu.</string>
     <string name="title_settings_history">Historia</string>
     <string name="desc_history">Dokumenty: %1$s</string>
@@ -138,4 +138,15 @@
     <string name="msg_restore_clears_history">Historia zostanie wyłączona i wyczyszczona.</string>
     <string name="msg_restored">Przywrócono ustawienia</string>
     <string name="error_restore">Nie udało się przywrócić kopii.</string>
+
+    <!-- Fast scroller, Go to page, Print and the screen time (stage 2b) -->
+    <string name="label_number_of">%1$d z %2$d</string>
+    <string name="title_go_to_page">Przejdź do strony</string>
+    <string name="hint_page_range">Strona (1–%1$d)</string>
+    <string name="error_page_range">Liczba stron w tym dokumencie: %1$d</string>
+    <string name="button_go">Przejdź</string>
+    <string name="menu_print">Drukuj</string>
+    <string name="error_print">Nie udało się wydrukować pliku.</string>
+    <string name="label_screen_on_time">Czas od ostatniego dotknięcia</string>
+    <string name="value_minutes">%1$d min</string>
 </resources>

@@ -32,6 +32,7 @@ data class BackupFile(
 @Serializable
 data class BackupSettings(
     val screenOn: Boolean? = null,
+    val screenOnMinutes: Int? = null,
     val history: Boolean? = null,
 )
 

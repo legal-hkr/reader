@@ -3,29 +3,39 @@
 package sh.hnet.reader.ui.reading
 
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.print.PrintManager
 import android.view.Window
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.areStatusBarsVisible
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,9 +83,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -84,8 +96,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,10 +112,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import sh.hnet.reader.Preferences
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.document.DOCUMENT_TYPE
@@ -109,6 +127,7 @@ import sh.hnet.reader.document.DOCUMENT_TYPES
 import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.ErrorDetailsDialog
+import sh.hnet.reader.ui.components.Flights
 import sh.hnet.reader.ui.components.StatusCard
 import sh.hnet.reader.ui.components.TooltipIconButton
 import sh.hnet.reader.ui.components.reportFailure
@@ -119,22 +138,28 @@ private val TOOLBAR_ROOM = 96.dp
 /** The free space under the toolbar. */
 private val TOOLBAR_GAP = 12.dp
 
+/** The touch of the title reaches this far over its text, which stays where the siblings' titles are. */
+private val TITLE_INSET = 8.dp
+
+/** How long the system's bars may still show after another window has gone. */
+private const val BARS_SETTLE_MILLIS = 500L
+
 /** Snackbars stand above the toolbar's place, whether it shows or not. */
 private val SNACKBAR_LIFT = 84.dp
-
-/** The screen stays on for this long after the last touch (SPEC §6.3.5). */
-private val KEEP_ON = 10.minutes
 
 /**
  * The reading screen (SPEC §6.2): the page and the bars over it. The same one for a file from another app ([ReaderActivity]) and for one opened from the start screen.
  *
  * @param onOpenOther Another file was chosen in place of this one, which can't be read any more
+ * @param flights The way from the start screen; null for a file from another app
  */
 @Composable
-fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Uri) -> Unit, onOpenSettings: () -> Unit) {
+fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Uri) -> Unit, onOpenSettings: () -> Unit, flights: Flights? = null) {
     var error by rememberSaveable(stateSaver = ErrorDetails.saver) { mutableStateOf<ErrorDetails?>(null) }
     var details by rememberSaveable { mutableStateOf(false) }
+    var choosingPage by rememberSaveable { mutableStateOf(false) }
     val snackbars = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val actions = rememberActions(model, snackbars, onDetails = { details = true }, onSettings = onOpenSettings, onShow = { error = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         // The same file again: what has been given is a new right to read it
@@ -150,12 +175,22 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
     val ready = model.state is ReadingState.Ready
-    val screenOn by (LocalContext.current.applicationContext as ReaderApplication).preferences.screenOn.collectAsStateWithLifecycle(true)
+    val preferences = (LocalContext.current.applicationContext as ReaderApplication).preferences
+    val screenOn by preferences.screenOn.collectAsStateWithLifecycle(true)
+    val screenOnMinutes by preferences.screenOnMinutes.collectAsStateWithLifecycle(Preferences.SCREEN_ON_MINUTES)
+    val transition = LocalNavAnimatedContentScope.current.transition
+    val leaving = transition.targetState == EnterExitState.PostExit
+    // The start screen shows the place the document is left at
+    LaunchedEffect(leaving) { if (leaving) model.keepPlace() }
+    val flies = flights?.departure?.address == model.uri.toString()
     val barsShown = model.barsShown || !ready
-    SystemBars(barsShown)
+    SystemBars(barsShown || flies, onRevealed = { if (!model.barsShown) model.toggleBars() })
+    // As over Gallery's photos: they fade in once the page has landed. By a tap they slide
+    val landed by animateFloatAsState(if (flies) 0f else 1f, if (flies) snap() else MaterialTheme.motionScheme.defaultEffectsSpec(), label = "bars")
+    val barsAlpha = Modifier.graphicsLayer { alpha = if (flies) 0f else landed }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceDim).awakeWhileRead(ready && screenOn)) {
-        Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().awakeWhileRead(ready && screenOn, screenOnMinutes.minutes)) {
+        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, side, topRoom, Modifier.fillMaxSize()) {
             when (val state = model.state) {
                 is ReadingState.Opening -> Opening(state.progress, side, topRoom)
                 is ReadingState.Locked -> PasswordDialog(model.name.orEmpty(), state, onOpen = model::unlock, onDismiss = onClose)
@@ -174,18 +209,19 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                     }
                     DocumentView(document, side, topRoom, bottomRoom, onTap = model::toggleBars)
                     PageStates(document, onShow = { error = it })
+                    DocumentScroller(document, Modifier.align(Alignment.TopEnd).padding(end = side, top = topRoom, bottom = bottomRoom))
                 }
             }
         }
         // They slide with the system's bars, without fading (SPEC §6.14)
         val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-        AnimatedVisibility(visible = barsShown, enter = slideInVertically(slide) { -it }, exit = slideOutVertically(slide) { -it }) {
-            ReadingTopBar(model.name.orEmpty(), (model.state as? ReadingState.Ready)?.document, insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top), onClose)
+        AnimatedVisibility(visible = barsShown, barsAlpha, enter = slideInVertically(slide) { -it }, exit = slideOutVertically(slide) { -it }) {
+            ReadingTopBar(model.name.orEmpty(), (model.state as? ReadingState.Ready)?.document, insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top), onClose, onChoosePage = { choosingPage = true })
         }
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             val place = Modifier.padding(start = side, end = side, bottom = room.calculateBottomPadding())
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
-            AnimatedVisibility(visible = barsShown && ready && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+            AnimatedVisibility(visible = barsShown && ready && model.copying == null, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 ReadingToolbar(actions, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
@@ -198,6 +234,19 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         }
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
+    (model.state as? ReadingState.Ready)?.document?.let { document ->
+        if (!choosingPage) return@let
+        val scroll = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+        GoToPageDialog(
+            document.currentPage,
+            document.pageCount,
+            onGo = {
+                choosingPage = false
+                scope.launch { document.goTo(it, scroll) }
+            },
+            onDismiss = { choosingPage = false },
+        )
+    }
     error?.let { ErrorDetailsDialog(it) { error = null } }
 }
 
@@ -205,9 +254,11 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
 @Composable
 private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostState, onDetails: () -> Unit, onSettings: () -> Unit, onShow: (ErrorDetails) -> Unit): MoreActions {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val show by rememberUpdatedState(onShow)
+    val prints = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING) }
     val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCUMENT_TYPE)) { if (it != null) model.saveCopy(it) }
 
     fun say(message: Int) {
@@ -253,6 +304,20 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
         onOpenElsewhere = {
             if (context.hasOtherReaders()) hand(model.uri, DocumentAction.OPEN) { model.copyForOthers(DocumentAction.OPEN) } else say(R.string.error_no_other_app)
         },
+        // Only what the document allows, on a phone that prints
+        onPrint = if (model.printable && prints) {
+            {
+                var printer: DocumentPrinter? = null
+                try {
+                    printer = model.print()
+                    if (printer != null) checkNotNull(activity?.getSystemService(PrintManager::class.java)?.print(printer.name, printer, null)) { "The system took no print job" }
+                } catch (e: Exception) {
+                    // The system's page, which would have closed the file, hasn't opened
+                    printer?.onFinish()
+                    fail(R.string.error_print, e.describe())
+                }
+            }
+        } else null,
         onDetails = onDetails,
         onSettings = onSettings,
     )
@@ -260,7 +325,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
 
 /** The screen doesn't go dark while the document is read: for as long as the user touches it now and then. */
 @Composable
-private fun Modifier.awakeWhileRead(on: Boolean): Modifier {
+private fun Modifier.awakeWhileRead(on: Boolean, time: Duration): Modifier {
     var touches by remember { mutableIntStateOf(0) }
     var awake by remember { mutableStateOf(true) }
     // Coming back from another app counts as a touch
@@ -268,10 +333,10 @@ private fun Modifier.awakeWhileRead(on: Boolean): Modifier {
         touches++
         onStopOrDispose {}
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(time) {
         snapshotFlow { touches }.collectLatest {
             awake = true
-            delay(KEEP_ON)
+            delay(time)
             awake = false
         }
     }
@@ -283,14 +348,14 @@ private fun Modifier.awakeWhileRead(on: Boolean): Modifier {
 }
 
 @Composable
-private fun ReadingTopBar(name: String, document: DocumentState?, insets: WindowInsets, onClose: () -> Unit) {
+private fun ReadingTopBar(name: String, document: DocumentState?, insets: WindowInsets, onClose: () -> Unit, onChoosePage: () -> Unit) {
     TopAppBar(
         title = {
-            Column {
+            // The name and the page are one place to touch; the way to a page by its number (SPEC §6.2.1)
+            val choose = if (document != null && document.pageCount > 1) Modifier.offset(x = -TITLE_INSET).clip(MaterialTheme.shapes.small).clickable(onClickLabel = stringResource(R.string.title_go_to_page), role = Role.Button, onClick = onChoosePage).padding(horizontal = TITLE_INSET) else Modifier
+            Column(choose.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                if (document != null && document.pageCount > 1) {
-                    Text(stringResource(R.string.label_page_of, document.currentPage + 1, document.pageCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
+                if (document != null && document.pageCount > 1) PageLine(document.currentPage + 1, document.pageCount)
             }
         },
         navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onClose) },
@@ -300,15 +365,58 @@ private fun ReadingTopBar(name: String, document: DocumentState?, insets: Window
     )
 }
 
-/** Hides the system's bars together with the app's; a swipe from the edge shows them for a moment. They are back when the screen is left. */
+/** "Page 47 of 124" with the number framed like a field, so that it can be seen that another one may be chosen (the owner, 25 Dec 2026). */
 @Composable
-private fun SystemBars(shown: Boolean) {
+private fun PageLine(page: Int, count: Int) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.bodySmall
+    // The words around the number, in the order of the language
+    val (before, after) = stringResource(R.string.label_page_of).split("%1\$d", limit = 2)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (before.isNotBlank()) Text(before.trim(), style = style, color = colors.onSurfaceVariant, maxLines = 1)
+        Text(
+            page.toString(),
+            style = style.copy(fontFeatureSettings = "tnum"),
+            color = colors.onSurface,
+            maxLines = 1,
+            modifier = Modifier.border(1.dp, colors.outline, MaterialTheme.shapes.extraSmall).padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+        Text(after.replace("%2\$d", count.toString()).trim(), style = style, color = colors.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+/**
+ * Hides the system's bars together with the app's. They are back when the screen is left.
+ *
+ * The default behavior, not the transient one of the siblings' viewers: with that one the system takes the first Back gesture for a swipe that only shows the bars. In exchange a swipe from the edge brings the bars back for good, so the app's come with them: [onRevealed].
+ */
+@Composable
+private fun SystemBars(shown: Boolean, onRevealed: () -> Unit) {
     val window: Window = LocalActivity.current?.window ?: return
     val view = LocalView.current
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
+    val visible by rememberUpdatedState(WindowInsets.areStatusBarsVisible)
+    val revealed by rememberUpdatedState(onRevealed)
+    // Under the lock screen or another window the bars are that one's
+    val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(controller, shown) {
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         if (shown) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+    // Whether they have gone since they were told to. Kept while another window has the focus: the swipe that brings them back may pull the notifications down as well
+    var gone by remember(controller) { mutableStateOf(false) }
+    LaunchedEffect(controller, shown) {
+        gone = false
+        if (shown) return@LaunchedEffect
+        snapshotFlow { visible }.first { !it }
+        gone = true
+    }
+    LaunchedEffect(controller, shown, focused, gone) {
+        if (shown || !focused || !gone) return@LaunchedEffect
+        // Those of the lock screen take a moment to go
+        if (visible) delay(BARS_SETTLE_MILLIS)
+        snapshotFlow { visible }.first { it }
+        revealed()
     }
     DisposableEffect(controller) { onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) } }
 }

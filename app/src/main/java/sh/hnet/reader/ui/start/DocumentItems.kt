@@ -50,6 +50,7 @@ import sh.hnet.reader.document.Preview
 import sh.hnet.reader.document.PreviewSize
 import sh.hnet.reader.ui.components.RowIcon
 import sh.hnet.reader.ui.components.SwipeToRemove
+import sh.hnet.reader.ui.components.origin
 import sh.hnet.reader.ui.components.settingsRowColors
 
 private val CARD_CORNER = 28.dp
@@ -59,6 +60,7 @@ private val WINDOW_HEIGHT = 142.dp
 /** A row's picture: as wide as this, or as high (SPEC §6.1.1). */
 private val PICTURE_WIDTH = 44.dp
 private val PICTURE_HEIGHT = 62.dp
+private val PICTURE_CORNER = 6.dp
 
 /** Between two pages, as on the reading screen. */
 private val PAGE_GAP = 8.dp
@@ -100,7 +102,7 @@ fun WindowCard(entry: DocumentRecord, today: LocalDate, visits: Int, onOpen: (Bo
         SwipeToRemove(shape, stringResource(R.string.label_remove_from_history), onRemove) {
             Surface(onClick = { onOpen(gone) }, modifier = Modifier.fillMaxWidth(), shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, interactionSource = touch) {
                 Column {
-                    Box(Modifier.fillMaxWidth().height(WINDOW_HEIGHT), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(WINDOW_HEIGHT).origin(entry.address, preview, topCorner = CARD_CORNER, bottomCorner = 0.dp), contentAlignment = Alignment.Center) {
                         when (val shown = preview) {
                             Preview.Blank -> Box(Modifier.fillMaxSize().background(Color.White))
                             is Preview.Drawn -> Image(shown.image, contentDescription = null, Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceDim), contentScale = ContentScale.FillWidth, alignment = Alignment.TopCenter)
@@ -143,7 +145,7 @@ fun DocumentRow(entry: DocumentRecord, shapes: ListItemShapes, today: LocalDate,
             Box(Modifier.width(PICTURE_WIDTH).height(PICTURE_HEIGHT), contentAlignment = Alignment.Center) {
                 when (val shown = preview) {
                     Preview.Blank -> Page { Box(Modifier.size(PICTURE_WIDTH, PICTURE_HEIGHT).background(Color.White)) }
-                    is Preview.Drawn -> Page { with(LocalDensity.current) { Image(shown.image, contentDescription = null, Modifier.size(shown.image.width.toDp(), shown.image.height.toDp())) } }
+                    is Preview.Drawn -> Page(Modifier.origin(entry.address, shown, PICTURE_CORNER)) { with(LocalDensity.current) { Image(shown.image, contentDescription = null, Modifier.size(shown.image.width.toDp(), shown.image.height.toDp())) } }
                     Preview.Locked -> RowIcon(R.drawable.ic_lock)
                     Preview.Unreadable -> RowIcon(R.drawable.ic_description)
                     Preview.Gone -> RowIcon(R.drawable.ic_link_off, error = true)
@@ -157,7 +159,7 @@ fun DocumentRow(entry: DocumentRecord, shapes: ListItemShapes, today: LocalDate,
 }
 
 @Composable
-private fun Page(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(Modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)) { content() }
+private fun Page(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(PICTURE_CORNER)
+    Box(modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)) { content() }
 }

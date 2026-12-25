@@ -109,7 +109,7 @@
     <string name="desc_reading_continuous">Continuous view</string>
     <string name="desc_reading_screen_on">screen stays on</string>
     <string name="label_screen_on">Keep the screen on</string>
-    <string name="desc_screen_on">While reading, for up to 10 minutes after the last touch.</string>
+    <string name="desc_screen_on">While reading.</string>
     <string name="desc_old_component">This phone doesn’t have the newer system component for documents. Password-protected files can’t be opened, and a double tap doesn’t find columns of text.</string>
     <string name="title_settings_history">History</string>
     <string name="desc_history">Documents: %1$s</string>
@@ -139,4 +139,15 @@
     <string name="msg_restore_clears_history">The history will be turned off and cleared.</string>
     <string name="msg_restored">Settings restored</string>
     <string name="error_restore">Couldn’t restore the backup.</string>
+
+    <!-- Fast scroller, Go to page, Print and the screen time (stage 2b) -->
+    <string name="label_number_of">%1$d of %2$d</string>
+    <string name="title_go_to_page">Go to page</string>
+    <string name="hint_page_range">Page (1–%1$d)</string>
+    <string name="error_page_range">Pages in this document: %1$d</string>
+    <string name="button_go">Go</string>
+    <string name="menu_print">Print</string>
+    <string name="error_print">Couldn’t print the file.</string>
+    <string name="label_screen_on_time">Time since the last touch</string>
+    <string name="value_minutes">%1$d min</string>
 </resources>

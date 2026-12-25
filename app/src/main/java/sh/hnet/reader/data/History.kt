@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import sh.hnet.reader.Preferences
@@ -41,7 +43,12 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     private val waiting = ArrayList<String>()
 
     /** The history, the document opened last first. */
-    val entries: Flow<List<DocumentRecord>> = flow { emitAll(documents.listed()) }.catch { emit(emptyList()) }.distinctUntilChanged()
+    val entries: Flow<List<DocumentRecord>> = flow { emitAll(documents.listed()) }.retryWhen { _, attempt ->
+        // Followed for as long as the process lives: one failed read mustn't end it
+        emit(emptyList())
+        delay(RETRY_MILLIS * (attempt + 1).coerceAtMost(30))
+        true
+    }.distinctUntilChanged()
 
     /** Opens the database while a file is being read, so that the first page doesn't wait for it. The first time also gives back what an earlier process couldn't. */
     suspend fun prepare() = change {
@@ -141,6 +148,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
 
     private companion object {
         /** The oldest go silently (SPEC §4.4); the system allows 512 kept accesses. */
+        const val RETRY_MILLIS = 1_000L
         const val MOST_LISTED = 200
         const val MOST = 1000
     }

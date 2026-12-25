@@ -61,9 +61,10 @@ import sh.hnet.reader.pages.Picture
 import sh.hnet.reader.pages.Piece
 import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Taps
+import sh.hnet.reader.pages.Viewport
 
 /** The gap between two pages at the width (SPEC §5.1); it grows with the zoom. */
-private val PAGE_GAP = 8.dp
+internal val PAGE_GAP = 8.dp
 
 /** Soft to sharp and paper to soft. */
 private const val CROSSFADE_NANOS = 150_000_000L
@@ -128,14 +129,17 @@ fun DocumentView(state: DocumentState, side: Dp, topRoom: Dp, bottomRoom: Dp, on
         state.drawn
         tick
         val view = state.viewport ?: return@Canvas
-        val now = System.nanoTime()
-        val softWidth = RenderPlan.softWidth(view.frame)
-        val tiles = RenderPlan.tiles(view, extra = 0).groupBy { it.page }
-        for (page in view.visiblePages()) {
-            // A page that can't be drawn has its own surface instead of paper
-            if (page in state.failures) continue
-            drawPage(state, page, view.rect(page), softWidth, tiles[page].orEmpty(), now)
-        }
+        drawPages(state, view, System.nanoTime())
+    }
+}
+
+private fun DrawScope.drawPages(state: DocumentState, view: Viewport, now: Long) {
+    val softWidth = RenderPlan.softWidth(view.frame)
+    val tiles = RenderPlan.tiles(view, extra = 0).groupBy { it.page }
+    for (page in view.visiblePages()) {
+        // A page that can't be drawn has its own surface instead of paper
+        if (page in state.failures) continue
+        drawPage(state, page, view.rect(page), softWidth, tiles[page].orEmpty(), now)
     }
 }
 
@@ -195,6 +199,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val stopped = state.flinging || state.zooming
         if (taps.pressed(down.uptimeMillis, down.position.x, down.position.y)) waiting?.cancel()
         if (!state.zooming) motion?.cancel()
+        state.stopMoving()
         val tracker = VelocityTracker()
         tracker.addPointerInputChange(down)
         var travel = Offset.Zero

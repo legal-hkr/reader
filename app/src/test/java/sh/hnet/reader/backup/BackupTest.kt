@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupTest {
-    private val backup = BackupFile(appVersion = "0.1.0", appVersionCode = 1, createdAt = "2026-12-25T14:00:00Z", settings = BackupSettings(screenOn = false, history = true))
+    private val backup = BackupFile(appVersion = "0.1.0", appVersionCode = 1, createdAt = "2026-12-25T14:00:00Z", settings = BackupSettings(screenOn = false, screenOnMinutes = 4, history = true))
 
     @Test
     fun comesBackAsItWas() = assertEquals(BackupCheck.Valid(backup), Backup.check(Backup.encode(backup)))
@@ -13,7 +13,7 @@ class BackupTest {
     @Test
     fun settingsItDoesNotKnow() {
         val check = Backup.check("""{"format":"sh.hnet.reader.backup","formatVersion":1,"appVersion":"0.4.0","appVersionCode":9,"createdAt":"","settings":{"history":false,"ink":"red"},"more":[1]}""")
-        assertEquals(BackupSettings(screenOn = null, history = false), (check as BackupCheck.Valid).backup.settings)
+        assertEquals(BackupSettings(screenOn = null, screenOnMinutes = null, history = false), (check as BackupCheck.Valid).backup.settings)
     }
 
     @Test

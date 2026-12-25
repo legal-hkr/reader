@@ -8,6 +8,9 @@ import sh.hnet.reader.text.Box
 /** A part of a page in a window: [height] rows from [top] of the page [pageHeight] pixels high, [at] this far from the window's upper edge. */
 data class Strip(val page: Int, val pageHeight: Int, val top: Int, val height: Int, val at: Int)
 
+/** The point of a document at [down] of the height of [page]. */
+data class PagePoint(val page: Int, val down: Double)
+
 /** What a small window shows of a document at the place it was left at (LOGIKA §5a, H8). Pages are as wide as the window. */
 object PageWindow {
     /**

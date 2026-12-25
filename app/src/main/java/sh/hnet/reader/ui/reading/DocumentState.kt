@@ -17,10 +17,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color as PixelColor
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Velocity
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -30,7 +34,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,6 +49,7 @@ import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.document.PageText
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
+import sh.hnet.reader.pages.Jump
 import sh.hnet.reader.pages.PageEngine
 import sh.hnet.reader.pages.PageLayout
 import sh.hnet.reader.pages.Picture
@@ -67,7 +77,10 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     var viewport by mutableStateOf<Viewport?>(null)
         private set
 
-    val currentPage by derivedStateOf { viewport?.currentPage() ?: saved?.page?.coerceIn(0, pageCount - 1) ?: 0 }
+    /** The page a jump has led to, while the view stands there: near the end, or among low pages, another one may cover more of the screen. */
+    private var asked by mutableStateOf<Int?>(null)
+
+    val currentPage by derivedStateOf { asked ?: viewport?.currentPage() ?: saved?.page?.coerceIn(0, pageCount - 1) ?: 0 }
 
     /** Pages that couldn't be drawn, with what the system said. */
     val failures = mutableStateMapOf<Int, ErrorDetails>()
@@ -87,6 +100,23 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
 
     // The place the document was opened at or had before a turn, until the reader moves. It can't always be shown at once: near the end of the document another screen has less under it, and pages not measured yet may make the document look shorter than it is
     private var held: Place? = saved
+
+    /** A jump under way: until it is over, what is drawn is the place it goes to. */
+    private var jump: Jump? = null
+
+    /** How far the scroller's thumb is during a jump; it doesn't leap with the pages. */
+    private var sweep by mutableStateOf<Double?>(null)
+
+    /** How much of the way through the document is behind, from 0 to 1. */
+    val progress: Double get() = sweep ?: viewport?.progress ?: 0.0
+
+    /** What moves the page by itself, a fling or a jump: one at a time, and none under a finger. */
+    private var motion: Job? = null
+
+    /** The page a jump goes to. */
+    private var target: Int? = null
+
+    private var calm: Job? = null
 
     /** Where a double tap's zoom ends, while it runs. */
     private var zoomEnd: Viewport? = null
@@ -126,7 +156,7 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     }
 
     private fun publish() {
-        demand = viewport?.let { Demand(it, moving) }
+        demand = (jump?.end(layout) ?: viewport)?.let { Demand(it, moving) }
         engine.wake()
     }
 
@@ -143,6 +173,12 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         val old = viewport
         if (old?.frame == frame) return
         if (old == null) return show(Viewport.at(layout, frame, held ?: Place.START))
+        // A jump is made in the old frame: in the new one it is over
+        target?.let {
+            stopMoving()
+            held = old.topOf(it)
+            asked = it
+        }
         val place = held ?: old.place()
         held = place
         zooms[old.frame.sideways] = old.zoom
@@ -157,17 +193,110 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         val old = viewport ?: return Offset.Zero
         val next = old.movedBy(-delta.x.toDouble(), -delta.y.toDouble())
         if (next.x == old.x && next.y == old.y) return Offset.Zero
-        held = null
+        leavePlace()
         show(next)
         return Offset((old.x - next.x).toFloat(), (old.y - next.y).toFloat())
     }
+
+    /** Goes to the beginning of [page] at the same zoom, in as short a moment however far it is: [Jump]. Called from the screen's scope, which has the clock for it. */
+    suspend fun goTo(page: Int, spec: AnimationSpec<Float>) {
+        stopMoving()
+        finishZoom()
+        val start = viewport ?: return
+        val to = page.coerceIn(0, pageCount - 1)
+        val way = Jump(start, to)
+        val me = currentCoroutineContext().job
+        motion = me
+        // Stopped half way it stays where it is
+        leavePlace()
+        target = to
+        flinging = true
+        jump = way
+        publish()
+        try {
+            // Never onto blank paper: the pages there are drawn while the old place still stands
+            if (way.isFar) withTimeoutOrNull(PAGES_WAIT_MILLIS) { snapshotFlow { hasPages(way) }.first { it } }
+            val from = start.progress
+            val until = way.end(layout).progress
+            animate(0f, 1f, animationSpec = spec) { part, _ ->
+                sweep = (from + (until - from) * part).coerceIn(0.0, 1.0)
+                show(way.at(layout, part.toDouble()))
+            }
+            stand(to)
+        } finally {
+            if (motion === me) stopped()
+        }
+    }
+
+    /** Whether there is a picture, soft at least, of every page seen where [way] ends. */
+    private fun hasPages(way: Jump): Boolean {
+        // Read for the flow: a new picture, and sizes told to the view
+        drawn
+        viewport
+        val end = way.end(layout)
+        return end.visiblePages().all { it in failures || end.layout.isKnown(it) && hasPicture(it) }
+    }
+
+    /** At the beginning of [page] until the reader moves: pages above it turning out to be higher or lower don't take it away from there. */
+    private fun stand(page: Int) {
+        val view = viewport ?: return
+        val place = view.topOf(page)
+        held = place
+        asked = page
+        show(Viewport.at(layout, view.frame, place))
+    }
+
+    /** The reader moves: from now on the place is wherever the view is. */
+    private fun leavePlace() {
+        held = null
+        asked = null
+    }
+
+    /** A finger on the page or on the scroller: the page stands where it is. */
+    fun stopMoving() {
+        val moving = motion ?: return
+        stopped()
+        moving.cancel()
+    }
+
+    private fun stopped() {
+        motion = null
+        target = null
+        jump = null
+        sweep = null
+        flinging = false
+        setMoving(false)
+    }
+
+    /** The scroller's thumb at a [part] of the way. While it moves only soft pages are drawn; sharp ones once it rests (SPEC §6.3.1). */
+    fun scrollTo(part: Double) {
+        stopMoving()
+        finishZoom()
+        val old = viewport ?: return
+        leavePlace()
+        moving = true
+        show(old.atProgress(part))
+        calm?.cancel()
+        calm = scope.launch {
+            delay(CALM_AFTER_MILLIS)
+            setMoving(false)
+        }
+    }
+
+    /** Whether everything on the screen is drawn at its full sharpness. */
+    val isSharp: Boolean
+        get() {
+            drawn
+            val view = viewport ?: return false
+            return view.visiblePages().all { view.layout.isKnown(it) } && RenderPlan.tiles(view, extra = 0).all { it in skipped || picture(it) != null }
+        }
 
     val canMoveSideways: Boolean get() = viewport?.isWiderThanRoom == true
 
     /** Two fingers: [change] of the zoom, their middle going from [from] to [to]. */
     fun pinch(change: Float, from: Offset, to: Offset) {
         val old = viewport ?: return
-        held = null
+        leavePlace()
         moving = true
         show(old.zoomedTo(old.zoom * change, from.x.toDouble(), from.y.toDouble(), to.x.toDouble(), to.y.toDouble()))
     }
@@ -179,6 +308,8 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
         val height = viewport?.frame?.height ?: return Velocity.Zero
         var left = Velocity.Zero
         var last = Offset.Zero
+        val me = currentCoroutineContext().job
+        motion = me
         flinging = true
         try {
             AnimationState(Offset.VectorConverter, Offset.Zero, Offset(velocity.x, velocity.y)).animateDecay(decay) {
@@ -194,8 +325,8 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
                 }
             }
         } finally {
-            flinging = false
-            setMoving(false)
+            // Unless something else moves the page already
+            if (motion === me) stopped()
         }
         return velocity - left
     }
@@ -235,7 +366,7 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     private suspend fun zoomTo(target: Double, fromX: Double, toX: Double, y: Double, spec: AnimationSpec<Float>) {
         val start = viewport ?: return
         val end = start.zoomedTo(target, fromX, y, toX, y)
-        held = null
+        leavePlace()
         zoomEnd = end
         setMoving(true)
         try {
@@ -305,6 +436,22 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
     /** Everything in memory of the page that isn't at the size asked for: shown stretched until the right pieces come. The soft page first, so it lies lowest. */
     fun standIns(page: Int, pageWidth: Int): List<Piece> =
         engine.pictures.keys { it.document == id && it.piece.page == page && (it.piece as? Piece.Tile)?.pageWidth != pageWidth }.map { it.piece }.sortedBy { it is Piece.Tile }
+
+    /** The document's color at a point of the screen, from the soft page in memory; white where that isn't drawn yet, null beside the paper. */
+    fun colorAt(x: Double, y: Double): PixelColor? {
+        drawn
+        val view = viewport ?: return null
+        for (page in view.visiblePages()) {
+            val rect = view.rect(page)
+            if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue
+            if (page in failures) return null
+            val image = picture(Piece.Soft(page, RenderPlan.softWidth(view.frame)))?.image?.asAndroidBitmap() ?: return PixelColor.White
+            val column = ((x - rect.left) / rect.width * image.width).toInt().coerceIn(0, image.width - 1)
+            val row = ((y - rect.top) / rect.height * image.height).toInt().coerceIn(0, image.height - 1)
+            return PixelColor(image[column, row])
+        }
+        return null
+    }
 
     fun hasPicture(page: Int): Boolean = engine.pictures.keys { it.document == id && it.piece.page == page }.isNotEmpty()
 
@@ -420,9 +567,13 @@ class DocumentState(private val source: DocumentSource, val pageCount: Int, val 
 
         // The zoom doesn't wait longer for the words of a page: a heavy one may be being drawn
         private const val TEXT_WAIT_MILLIS = 600L
+
+        // Nor a jump for pages that take long: those come in as blank paper
+        private const val PAGES_WAIT_MILLIS = 400L
         private const val SOFT_HEIGHT = 4096.0
         private const val FAST_SCREENS = 3f
         private const val EDGE = 0.5f
+        private const val CALM_AFTER_MILLIS = 150L
         private const val SIZES_AT_ONCE = 16
         private val ids = AtomicInteger()
 

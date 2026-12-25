@@ -24,8 +24,11 @@ class ReaderApplication : Application() {
 
     val history: History by lazy { History(this, preferences) }
 
-    /** The history as it was last seen, so that the start screen has it at once when it comes back; null until it is read. */
-    val entries: StateFlow<List<DocumentRecord>?> by lazy { history.entries.stateIn(appScope, SharingStarted.WhileSubscribed(5_000), null) }
+    /** The history, followed from the first look on: a document closed after hours of reading fades out over a start screen that is up to date from its first frame. Null until it is read. */
+    val entries: StateFlow<List<DocumentRecord>?> by lazy { history.entries.stateIn(appScope, SharingStarted.Lazily, null) }
+
+    /** Whether documents are remembered, known at once in the same way. */
+    val historyOn: StateFlow<Boolean?> by lazy { preferences.history.stateIn(appScope, SharingStarted.Lazily, null) }
 
     private val lazyPreviews = lazy { Previews(files, engine) }
     val previews: Previews by lazyPreviews

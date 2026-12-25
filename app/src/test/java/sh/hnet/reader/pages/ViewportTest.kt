@@ -20,6 +20,40 @@ class ViewportTest {
     }
 
     @Test
+    fun progressGoesEvenlyByPages() {
+        // Pages of very different heights: the thumb's way is the same for each
+        val mixed = document.with((0 until 250).associateWith { 0.4 })
+        val start = Viewport.at(mixed, portrait, Place.START)
+        assertEquals(0.0, start.progress, 1e-9)
+        assertEquals(1.0, start.movedBy(0.0, 1e9).progress, 1e-9)
+        for (part in listOf(0.0, 0.1, 0.33, 0.5, 0.77, 1.0)) assertEquals(part, start.atProgress(part).progress, 1e-6)
+        assertEquals(250.0, start.atProgress(0.5).place().page.toDouble(), 2.0)
+        assertEquals(0.0, Viewport.at(PageLayout.of(1, 0.6), portrait, Place.START).progress, 0.0)
+    }
+
+    @Test
+    fun progressKeepsTheZoomAndTheSide() {
+        val zoomed = Viewport.at(document, portrait, Place(20, 0.4, 0.3, 2.5))
+        val moved = zoomed.atProgress(0.6)
+        assertEquals(zoomed.zoom, moved.zoom, 0.0)
+        assertEquals(zoomed.x, moved.x, 1e-6)
+    }
+
+    @Test
+    fun goesToThePagesTop() {
+        val start = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        fun atPage(page: Int) = Viewport.at(document, portrait, start.topOf(page))
+        val view = atPage(123)
+        // As far from the top bar as from the page before it
+        assertEquals(portrait.top + portrait.gap, view.rect(123).top.toDouble(), 1.0)
+        assertEquals(portrait.top.toDouble(), view.rect(122).bottom.toDouble(), 1.0)
+        assertEquals(123, view.currentPage())
+        assertEquals(portrait.top, atPage(0).rect(0).top)
+        // The last page can't come up to the top bar when it is lower than the screen: the end is where it stops
+        assertEquals(1.0, atPage(499).progress, 1e-9)
+    }
+
+    @Test
     fun shortDocumentStaysAtTheTop() {
         val card = Viewport.at(PageLayout.of(1, 0.6), portrait, Place.START).movedBy(0.0, 400.0)
         assertEquals(0.0, card.y, 0.0)

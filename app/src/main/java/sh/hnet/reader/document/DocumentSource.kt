@@ -1,6 +1,7 @@
 package sh.hnet.reader.document
 
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import java.io.Closeable
 import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.Word
@@ -33,4 +34,7 @@ interface DocumentSource : Closeable {
 
     /** Reads the page's words, step by step: nulls while there is more to read, the text at last. */
     fun text(page: Int): Sequence<PageText?>
+
+    /** Writes the document, opened with its password, into [target] without one, and closes [target]. The system doesn't say when that fails: look at what was written. */
+    fun writeWithoutPassword(target: ParcelFileDescriptor)
 }

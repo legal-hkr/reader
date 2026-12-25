@@ -5,13 +5,13 @@ package sh.hnet.reader.ui.start
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -19,13 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -47,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import java.time.LocalDate
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -54,6 +52,7 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.data.DocumentRecord
 import sh.hnet.reader.document.DOCUMENT_TYPES
+import sh.hnet.reader.ui.components.DestructiveButton
 import sh.hnet.reader.ui.components.DialogConfirmButton
 import sh.hnet.reader.ui.components.DialogDismissButton
 import sh.hnet.reader.ui.components.EmptyState
@@ -80,8 +79,13 @@ internal val DocumentRecord.title: String get() = ReadingViewModel.withoutExtens
 fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as ReaderApplication
-    val entries by app.entries.collectAsStateWithLifecycle()
-    val history by app.preferences.history.collectAsStateWithLifecycle(null)
+    val live by app.entries.collectAsStateWithLifecycle()
+    // The document just opened goes to the top of the list only after its page has covered the screen
+    val leaving = LocalNavAnimatedContentScope.current.transition.targetState == EnterExitState.PostExit
+    var still by remember { mutableStateOf(live) }
+    SideEffect { if (!leaving) still = live }
+    val entries = if (leaving) still else live
+    val history by app.historyOn.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) onOpen(it) }
     val scope = rememberCoroutineScope()
 
@@ -187,9 +191,7 @@ private fun Documents(entries: List<DocumentRecord>, today: LocalDate, visits: I
                 }
             }
             item(key = "clear", contentType = "clear") {
-                Box(Modifier.animateItem().fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-                    TextButton(onClick = onClear, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.button_clear_history)) }
-                }
+                DestructiveButton(stringResource(R.string.button_clear_history), R.drawable.ic_delete, onClear, Modifier.animateItem().padding(top = 16.dp))
             }
         }
     }

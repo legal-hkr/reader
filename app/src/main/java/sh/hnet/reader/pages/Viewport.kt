@@ -75,6 +75,30 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         return (min(rect.bottom, frame.height) - max(rect.top, 0)).coerceAtLeast(0)
     }
 
+    /** The page at the line under the top bar and those above it, each counted as one whatever its height. */
+    private val passed: Double
+        get() {
+            val page = pageAt(y)
+            return page + ((y - pageTop(page)) / (layout.ratio(page) * unit)).coerceAtMost(1.0)
+        }
+
+    private val atEnd: Viewport get() = of(layout, frame, zoom, x, contentHeight)
+
+    /** How much of the way through the document is behind, from 0 to 1, evenly by pages (SPEC §6.3.1). */
+    val progress: Double get() = atEnd.passed.let { if (it > 0) (passed / it).coerceIn(0.0, 1.0) else 0.0 }
+
+    /** The same zoom at another [part] of the way: what [progress] says of the view given back. */
+    fun atProgress(part: Double): Viewport {
+        val end = atEnd
+        if (part >= 1) return end
+        val to = part.coerceAtLeast(0.0) * end.passed
+        val page = to.toInt().coerceAtMost(layout.count - 1)
+        return at(layout, frame, Place(page, to - page, x / unit, zoom))
+    }
+
+    /** The place where [page] begins, at this zoom: with the gap before it under the top bar, as it stands between two pages. The first page has none. */
+    fun topOf(page: Int): Place = if (page <= 0) Place(0, 0.0, x / unit, zoom) else Place(page - 1, 1.0, x / unit, zoom)
+
     fun place(): Place {
         val page = pageAt(y)
         return Place(page, (y - pageTop(page)) / (layout.ratio(page) * unit), x / unit, zoom)

@@ -10,6 +10,7 @@ import android.graphics.pdf.RenderParams
 import android.graphics.pdf.models.selection.PageSelection
 import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
@@ -104,6 +105,10 @@ private class CurrentPdf(private val renderer: PdfRenderer) : PdfSource<PdfRende
     @SuppressLint("NewApi")
     override fun select(page: PdfRenderer.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
     override fun closeDocument() = renderer.close()
+
+    // Part of Android 15 itself, as above
+    @SuppressLint("NewApi")
+    override fun writeWithoutPassword(target: ParcelFileDescriptor) = renderer.write(target, true)
 }
 
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
@@ -116,6 +121,7 @@ private class PreVPdf(private val renderer: PdfRendererPreV) : PdfSource<PdfRend
     override fun render(page: PdfRendererPreV.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, params)
     override fun select(page: PdfRendererPreV.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
     override fun closeDocument() = renderer.close()
+    override fun writeWithoutPassword(target: ParcelFileDescriptor) = renderer.write(target, true)
 }
 
 private class OldPdf(private val renderer: PdfRenderer) : PdfSource<PdfRenderer.Page>() {
@@ -124,6 +130,9 @@ private class OldPdf(private val renderer: PdfRenderer) : PdfSource<PdfRenderer.
     override fun sizeOf(page: PdfRenderer.Page) = PageSize(page.width, page.height)
     override fun render(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
     override fun closeDocument() = renderer.close()
+
+    // It opens no file with a password either
+    override fun writeWithoutPassword(target: ParcelFileDescriptor) = target.use { throw UnsupportedOperationException("No passwords on this phone") }
 }
 
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)

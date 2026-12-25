@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.DocumentFile
@@ -101,6 +102,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     /** How many times the same document was opened again from another app. */
     var openedAgain by mutableIntStateOf(0)
+        private set
+
+    /** Whether the document may be printed: not one that forbids it. One with a password may, once it is open (the owner, 25 Dec 2026, over SPEC §6.11). False until that is known. */
+    var printable by mutableStateOf(false)
         private set
 
     private val sent = Channel<ReadingMessage>(Channel.BUFFERED)
@@ -228,6 +233,24 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         this.fingerprint = fingerprint
         password = null
         kept = null
+        printable = false
+    }
+
+    private suspend fun learnPrintable() {
+        val file = file ?: return
+        val copy = file.copy()
+        val password = password
+        // A file our own reader can't make out forbids nothing
+        val allowed = withContext(Dispatchers.IO) { copy.use { PdfStructure.read(it, password)?.mayPrint ?: true } }
+        if (this.file === file) printable = allowed
+    }
+
+    /** What the system's print page takes the document from; it may outlive the screen. */
+    fun print(): DocumentPrinter? {
+        val document = (state as? ReadingState.Ready)?.document ?: return null
+        // The system takes no empty name, and some apps give none
+        val name = listOf(fileName, uri.lastPathSegment).firstOrNull { !it.isNullOrBlank() } ?: app.getString(R.string.app_name)
+        return DocumentPrinter(app.files, file?.copy() ?: return null, password, name, document.pageCount, app.appScope)
     }
 
     fun unlock(password: String) {
@@ -263,6 +286,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
+                    viewModelScope.launch { learnPrintable() }
                 } else {
                     app.engine.post { source.close() }
                 }
