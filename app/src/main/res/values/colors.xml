@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- surfaceDim of the system's colors, before Compose is there -->
+    <color name="reading_ground">@android:color/system_surface_dim_light</color>
+</resources>

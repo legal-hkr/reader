@@ -38,4 +38,12 @@
     </plurals>
     <string name="whats_new_updated_snackbar">Zaktualizowano do wersji %1$s</string>
     <string name="msg_in_development">W budowie.</string>
+    <!-- Reading (stage 1a) -->
+    <string name="button_open_file">Otwórz plik</string>
+    <string name="label_page_of">Strona %1$d z %2$d</string>
+    <string name="title_cannot_open">Nie można otworzyć pliku</string>
+    <string name="msg_page_not_drawn">Nie można wyświetlić strony %1$d</string>
+    <string name="button_show">Pokaż</string>
+    <string name="button_copy">Kopiuj</string>
+    <string name="msg_copied">Skopiowano</string>
 </resources>

@@ -2,6 +2,9 @@
 
 package sh.hnet.reader.ui
 
+import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,6 +24,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -29,6 +33,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -36,7 +42,10 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import sh.hnet.reader.R
+import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.about.WhatsNew
+import sh.hnet.reader.ui.reading.ReadingScreen
+import sh.hnet.reader.ui.reading.ReadingViewModel
 import sh.hnet.reader.ui.settings.AboutScreen
 import sh.hnet.reader.ui.settings.AppLicenseScreen
 import sh.hnet.reader.ui.settings.LanguageScreen
@@ -45,7 +54,19 @@ import sh.hnet.reader.ui.settings.ResetScreen
 import sh.hnet.reader.ui.settings.SettingsRootScreen
 import sh.hnet.reader.ui.settings.WhatsNewScreen
 
-/** The app's shell: one back stack with the start screen's place at its root (it comes with the handoff), Settings opened over it, snackbars. */
+/** Turns with the phone while it is shown, as far as the system's rotation lock allows; the rest of the app is portrait (as Gallery's viewer). */
+@SuppressLint("SourceLockedOrientationActivity")
+@Composable
+private fun TurningScreen() {
+    val activity = LocalActivity.current
+    DisposableEffect(activity) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        // Not when the activity is only made anew (another theme or font size): the screen would swing to portrait and back
+        onDispose { if (activity?.isChangingConfigurations == false) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+    }
+}
+
+/** The app's shell: one back stack with the start screen at its root, a document or Settings opened over it, snackbars. */
 @Composable
 fun ReaderApp() {
     val stack = rememberNavBackStack(Screen.Home)
@@ -102,7 +123,11 @@ fun ReaderApp() {
                     (slideOutHorizontally(spatial) { shift } + fadeOut(fastEffects))
             },
             entryProvider = entryProvider {
-                entry<Screen.Home> { PlaceholderScreen(stringResource(R.string.app_name), onOpenSettings = { stack.add(Screen.Settings) }) }
+                entry<Screen.Home> { PlaceholderScreen(stringResource(R.string.app_name), onOpenSettings = { stack.add(Screen.Settings) }, onOpenFile = { stack.add(Screen.Reading(it.toString())) }) }
+                entry<Screen.Reading> { screen ->
+                    TurningScreen()
+                    ReadingScreen(viewModel(factory = ReadingViewModel.factory(appContext as ReaderApplication, screen.address.toUri())), onClose = back)
+                }
                 entry<Screen.Settings> {
                     SettingsRootScreen(
                         onBack = back,

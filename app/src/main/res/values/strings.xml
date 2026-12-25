@@ -39,4 +39,12 @@
     </plurals>
     <string name="whats_new_updated_snackbar">Updated to %1$s</string>
     <string name="msg_in_development">In development.</string>
+    <!-- Reading (stage 1a) -->
+    <string name="button_open_file">Open a file</string>
+    <string name="label_page_of">Page %1$d of %2$d</string>
+    <string name="title_cannot_open">Can’t open the file</string>
+    <string name="msg_page_not_drawn">Can’t display page %1$d</string>
+    <string name="button_show">Show</string>
+    <string name="button_copy">Copy</string>
+    <string name="msg_copied">Copied</string>
 </resources>

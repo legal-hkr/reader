@@ -3,10 +3,13 @@ package sh.hnet.reader.ui
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
-/** One back stack: the start screen at the root, Settings and their pages over it. Placeholder set until the handoff settles the app's own pages. */
+/** One back stack: the start screen at the root, a document or Settings with their pages over it. */
 @Serializable
 sealed interface Screen : NavKey {
     @Serializable data object Home : Screen
+
+    /** A document opened from the start screen; one from another app has [sh.hnet.reader.ui.reading.ReaderActivity]. */
+    @Serializable data class Reading(val address: String) : Screen
     @Serializable data object Settings : Screen
     @Serializable data object SettingsAbout : Screen
     @Serializable data object SettingsLicenses : Screen
