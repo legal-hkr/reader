@@ -89,7 +89,7 @@ fun DocumentScroller(document: DocumentState, pages: PageColors, modifier: Modif
     LaunchedEffect(document, dragging) {
         if (dragging) shown = true
         // The place, not the height of the pages above it: those are still being measured after the opening
-        snapshotFlow { document.viewport }.filterNotNull().map { view -> view.place().let { it.page to (it.down * 1000).roundToInt() } }.distinctUntilChanged().drop(if (dragging || shown) 0 else 1).collectLatest {
+        snapshotFlow { document.viewport?.let { document.place() } }.filterNotNull().map { it.page to (it.down * 1000).roundToInt() }.distinctUntilChanged().drop(if (dragging || shown) 0 else 1).collectLatest {
             shown = true
             delay(HIDE_AFTER_MILLIS)
             shown = false

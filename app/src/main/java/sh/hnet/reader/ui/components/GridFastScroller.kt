@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -65,17 +66,19 @@ private fun LazyGridState.rows(count: Int): GridRows? {
 /**
  * Gallery's fast scroller for a grid: a thumb on the end edge, shown while the grid scrolls and 1.5 s after; dragged, it moves the grid evenly by its rows and a bubble shows what is there. Hidden from TalkBack, which pages.
  *
- * @param label The bubble's text for the entry at an index
+ * @param label The bubble's text for the entry at an index; null for no bubble
+ * @param isGuided Whether the app itself is moving the grid: nothing to show the thumb for
+ * @param touchWidth How far from the edge the thumb can be taken; narrower where it would cover what can be tapped
  */
 @Composable
-fun GridFastScroller(state: LazyGridState, itemCount: Int, label: (Int) -> String, modifier: Modifier = Modifier) {
+fun GridFastScroller(state: LazyGridState, itemCount: Int, label: ((Int) -> String)?, modifier: Modifier = Modifier, touchWidth: Dp = THUMB_TOUCH, isGuided: Boolean = false) {
     if (itemCount < 2) return
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
     // Where the finger has the thumb, also past the ends of the track: coming back, it takes the thumb along only from where it left it
     var held by remember { mutableFloatStateOf(0f) }
     var shown by remember { mutableStateOf(false) }
-    val scrolling = state.isScrollInProgress
+    val scrolling = state.isScrollInProgress && !isGuided
     LaunchedEffect(scrolling, dragging) {
         if (scrolling || dragging) shown = true else { delay(1500); shown = false }
     }
@@ -101,7 +104,7 @@ fun GridFastScroller(state: LazyGridState, itemCount: Int, label: (Int) -> Strin
             modifier = Modifier.align(Alignment.TopEnd).offset { IntOffset(0, thumbY) },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                if (dragging) {
+                labelNow?.takeIf { dragging }?.let { text ->
                     Box(
                         Modifier
                             .widthIn(min = 64.dp)
@@ -112,7 +115,7 @@ fun GridFastScroller(state: LazyGridState, itemCount: Int, label: (Int) -> Strin
                     ) {
                         // From the first entry at the top to the last one at the bottom: always one that is on the screen
                         Text(
-                            labelNow((fraction * (itemCount - 1)).roundToInt()),
+                            text((fraction * (itemCount - 1)).roundToInt()),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             textAlign = TextAlign.Center,
@@ -122,7 +125,7 @@ fun GridFastScroller(state: LazyGridState, itemCount: Int, label: (Int) -> Strin
                 }
                 Box(
                     Modifier
-                        .size(THUMB_TOUCH, THUMB_HEIGHT)
+                        .size(touchWidth, THUMB_HEIGHT)
                         .pointerInput(Unit) {
                             var job: Job? = null
                             detectVerticalDragGestures(

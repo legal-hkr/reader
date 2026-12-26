@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -96,6 +95,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
@@ -176,19 +176,22 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val context = LocalContext.current
     val ways = rememberWays((model.state as? ReadingState.Ready)?.document, snackbars, scope)
     val transition = LocalNavAnimatedContentScope.current.transition
-    // While the screen comes or goes, Back is about the screens
-    BackHandler(enabled = ways.canGoBack && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) { ways.back() }
     val actions = rememberActions(model, snackbars, onDetails = { details = true }, onSettings = onOpenSettings, onShow = { error = it })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         // The same file again: what has been given is a new right to read it
         if (it == model.uri) model.openAgain() else if (it != null) onOpenOther(it)
     }
-    // Counted as if the system's bars always showed, so that hiding them moves nothing (SPEC §6.2.3)
+    // Counted as if the system's bars always showed: the page moves only with the app's own bar
     val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
     val room = insets.asPaddingValues()
     // The same at both edges, so that the page stands in the middle beside the camera, whichever way the phone is turned
     val direction = LocalLayoutDirection.current
     val side = max(room.calculateStartPadding(direction), room.calculateEndPadding(direction))
+    val startRoom = room.calculateStartPadding(direction)
+    val opened = (model.state as? ReadingState.Ready)?.document
+    val strip = rememberStripRoom(opened, startRoom, room.calculateEndPadding(direction), side)
+    // The strip goes before the way back through the document. While the screen comes or goes, Back is about the screens
+    BackHandler(enabled = (strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) { if (strip.isOpen) opened?.closeBeside() else ways.back() }
     val topRoom = room.calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
@@ -208,6 +211,10 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     }
     val pages = rememberPageColors(dark)
     val barsShown = model.barsShown || !ready
+    // The way of the top bar, for what goes with it
+    val bars = animateFloatAsState(if (barsShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "bar")
+    val camera = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val bar = remember(topRoom, camera, barsShown, bars) { BarRoom(topRoom, camera, barsShown) { bars.value.coerceIn(0f, 1f) } }
     SystemBars(barsShown || flies, onRevealed = { if (!model.barsShown) model.toggleBars() })
     // As over Gallery's photos: they fade in once the page has landed. By a tap they slide
     val landed by animateFloatAsState(if (flies) 0f else 1f, if (flies) snap() else MaterialTheme.motionScheme.defaultEffectsSpec(), label = "bars")
@@ -231,35 +238,43 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                             model.keepPlace()
                         }
                     }
-                    PageTheme(dark) {
-                        DocumentView(
-                            document, pages, side, topRoom, bottomRoom,
-                            onTap = model::toggleBars,
-                            onLink = { link ->
-                                when (val target = link.target) {
-                                    is LinkTarget.Inside -> ways.follow(target.spot)
-                                    is LinkTarget.Address -> if (LinkAddress.of(target.text) != null) address = target.text else ways.say(R.string.error_link_not_opened)
-                                    LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
-                                }
-                            },
-                        )
-                        PageStates(document, onShow = { error = it })
+                    Box(Modifier.fillMaxSize().beside(strip)) {
+                        PageTheme(dark) {
+                            DocumentView(
+                                document, pages, strip, bar, bottomRoom,
+                                onTap = model::toggleBars,
+                                onLink = { link ->
+                                    when (val target = link.target) {
+                                        is LinkTarget.Inside -> ways.follow(target.spot)
+                                        is LinkTarget.Address -> if (LinkAddress.of(target.text) != null) address = target.text else ways.say(R.string.error_link_not_opened)
+                                        LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
+                                    }
+                                },
+                            )
+                            PageStates(document, onShow = { error = it })
+                        }
+                        DocumentScroller(document, pages, Modifier.align(Alignment.TopEnd).padding(end = strip.side(strip.end)).between({ bar.now }, bottomRoom))
                     }
-                    DocumentScroller(document, pages, Modifier.align(Alignment.TopEnd).padding(end = side, top = topRoom, bottom = bottomRoom))
                 }
             }
         }
         // They slide with the system's bars, without fading (SPEC §6.14)
         val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+        val stripShows by remember(strip) { derivedStateOf { strip.part() > 0f } }
+        if (opened != null && (strip.isOpen || stripShows)) PageStrip(opened, pages, strip, startRoom, room.calculateTopPadding(), room.calculateBottomPadding(), bar.part, onTry = ways::tryPage, onClose = opened::closeBeside)
         AnimatedVisibility(visible = barsShown, barsAlpha, enter = slideInVertically(slide) { -it }, exit = slideOutVertically(slide) { -it }) {
             ReadingTopBar(model.name.orEmpty(), (model.state as? ReadingState.Ready)?.document, insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top), onClose, onChoosePage = { choosingPage = true })
         }
+        // In the middle of the screen also when the strip is open, over it if there is no other room (the owner, 26 Dec 2026)
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             val place = Modifier.padding(start = side, end = side, bottom = room.calculateBottomPadding())
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
             AnimatedVisibility(visible = barsShown && ready && model.copying == null, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
-                val pages = (model.state as? ReadingState.Ready)?.document?.pageCount ?: 0
-                ReadingToolbar(actions, onContents = if (pages > 1) ({ choosingPlace = true }) else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
+                val openContents = {
+                    opened?.closeBeside()
+                    choosingPlace = true
+                }
+                ReadingToolbar(actions, onContents = if ((opened?.pageCount ?: 0) > 1) openContents else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 // The last percent stays on the card while it leaves
@@ -272,7 +287,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
-        if (choosingPlace) ContentsSheet(document, pages, onJump = ways::jump, onDismiss = { choosingPlace = false })
+        if (choosingPlace) ContentsSheet(document, pages, onJump = ways::jump, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
         if (choosingView) ViewSheet(model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
         if (choosingPage) GoToPageDialog(
             document.currentPage,
@@ -318,6 +333,12 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
         val document = document ?: return
         // The message of a link followed before speaks of another way back
         scope.launch { document.jumpTo(spot, motion, onLeft = ::withdraw) }
+    }
+
+    /** One of the pages tried from the strip. */
+    fun tryPage(spot: Spot) {
+        val document = document ?: return
+        scope.launch { document.jumpTo(spot, motion, tries = true, onLeft = ::withdraw) }
     }
 
     /** Where a link leads isn't known until it is followed. */
@@ -471,11 +492,10 @@ private fun Modifier.awakeWhileRead(on: Boolean, time: Duration): Modifier {
 private fun ReadingTopBar(name: String, document: DocumentState?, insets: WindowInsets, onClose: () -> Unit, onChoosePage: () -> Unit) {
     TopAppBar(
         title = {
-            // The name and the page are one place to touch; the way to a page by its number (SPEC §6.2.1)
-            val choose = if (document != null && document.pageCount > 1) Modifier.offset(x = -TITLE_INSET).clip(MaterialTheme.shapes.small).clickable(onClickLabel = stringResource(R.string.title_go_to_page), role = Role.Button, onClick = onChoosePage).padding(horizontal = TITLE_INSET) else Modifier
-            Column(choose.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                if (document != null && document.pageCount > 1) PageLine(document.currentPage + 1, document.pageCount)
+            Column {
+                // Only the line below leads to a page (the owner, 26 Dec 2026). Its touch area is higher than the line and would reach the name, so the name keeps its own touches
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().pointerInput(Unit) {}.semantics { heading() })
+                if (document != null && document.pageCount > 1) PageLine(document.currentPage + 1, document.pageCount, onChoosePage)
             }
         },
         navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onClose) },
@@ -487,12 +507,17 @@ private fun ReadingTopBar(name: String, document: DocumentState?, insets: Window
 
 /** "Page 47 of 124" with the number framed like a field, so that it can be seen that another one may be chosen (the owner, 25 Dec 2026). */
 @Composable
-private fun PageLine(page: Int, count: Int) {
+private fun PageLine(page: Int, count: Int, onChoose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodySmall
     // The words around the number, in the order of the language
     val (before, after) = stringResource(R.string.label_page_of).split("%1\$d", limit = 2)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        // The words stay in line with the name
+        Modifier.offset(x = -TITLE_INSET).clip(MaterialTheme.shapes.small).clickable(onClickLabel = stringResource(R.string.title_go_to_page), role = Role.Button, onClick = onChoose).padding(horizontal = TITLE_INSET, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         if (before.isNotBlank()) Text(before.trim(), style = style, color = colors.onSurfaceVariant, maxLines = 1)
         Text(
             page.toString(),

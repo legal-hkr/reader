@@ -133,8 +133,25 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** What of a page isn't turned over in dark pages; read only for them. */
     private val looks = mutableStateMapOf<Int, PageLook>()
 
-    /** The small pages a grid shows now, if one is open. */
+    /** How wide the pictures were in which [looks] were found: a small preview hides small photos. */
+    private val looksFrom = HashMap<Int, Int>()
+
+    // By the grid that shows them: while the strip takes over from the sheet there are two for a moment
+    private val grids = LinkedHashMap<Any, Thumbnails>()
+
+    /** The small pages shown now, by the grid opened last, if any is. */
     private var thumbnails by mutableStateOf<Thumbnails?>(null)
+
+    /** Whether the strip of pages stands beside the page (SPEC §6.10.4). Kept through a turn, not remembered with the document. */
+    var beside by mutableStateOf(false)
+        private set
+
+    /** The page the strip opens at when the search goes on from the sheet; null for the current one, in the middle. */
+    var besideFrom: Int? = null
+
+    /** How many times the strip was opened: each time it begins anew. */
+    var besideOpenings by mutableIntStateOf(0)
+        private set
 
     /** Pages that couldn't be drawn, with what the system said. */
     val failures = mutableStateMapOf<Int, ErrorDetails>()
@@ -171,7 +188,22 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     private var motion: Job? = null
 
     /** Where a jump goes: the place, and the point that was asked for. */
-    private var target: Pair<Place, Spot?>? = null
+    private var target by mutableStateOf<Pair<Place, Spot?>?>(null)
+
+    /** [currentPage], during a jump already the one it goes to. */
+    val aimedPage by derivedStateOf { target?.let { (place, spot) -> spot?.page ?: jump?.end(layout)?.currentPage() ?: place.page } ?: currentPage }
+
+    /** A jump is on its way. */
+    val isJumping: Boolean get() = target != null
+
+    /** The view's size now; what moves the page may still count in the one it began in. */
+    private var frame: Frame? = null
+
+    /** The view's size once the strip has opened or closed: pages are drawn for that one only, not for each step on the way. */
+    private var rest by mutableStateOf<Frame?>(null)
+
+    /** How wide the soft pages of the view are, 0 while it has no size. */
+    val softWidth by derivedStateOf { (rest ?: viewport?.frame)?.let { RenderPlan.softWidth(it) } ?: 0 }
 
     /** What is to be done when the old place goes from the screen, until it has. */
     private var leaving: (() -> Unit)? = null
@@ -223,8 +255,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     }
 
     private fun show(next: Viewport) {
-        // An animation starts from an older view; sizes of pages may have been read since
-        val shown = if (next.layout === layout) next else next.with(layout)
+        // An animation starts from an older view; sizes of pages may have been read since, and the bar or the strip may have moved
+        val now = frame ?: next.frame
+        val shown = if (next.frame != now) Viewport.at(layout, now, next.place()) else if (next.layout === layout) next else next.with(layout)
         viewport = shown
         // Moved by the reader, not by a jump
         if (jump == null) {
@@ -246,9 +279,11 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     }
 
     private fun publish() {
-        demand = shownLast?.let { Demand(it, moving, thumbnails) }
+        demand = shownLast?.let { Demand(atRest(it), moving, thumbnails) }
         engine.wake()
     }
+
+    private fun atRest(view: Viewport): Viewport = rest?.takeIf { it != view.frame }?.let { Viewport.at(layout, it, (held ?: view.place()).copy(zoom = view.zoom)) } ?: view
 
     // Dark pages
 
@@ -265,41 +300,77 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** What is known of a page for dark pages, null until it is. */
     fun look(page: Int): PageLook? = looks[page]
 
-    /** The next page drawn but not looked at: those on the screen first. */
+    /** The next page drawn but not looked at, or only in a much smaller picture than there is now: those on the screen first. */
     private fun pageToLookAt(onlyVisible: Boolean = false): Int? {
         drawn
         if (!wantsDark) return null
         val visible = viewport?.visiblePages() ?: return null
         val others = if (onlyVisible) emptyList() else thumbnails?.shown?.toList().orEmpty() + listOf(visible.last + 1, visible.first - 1)
-        return (visible + others).firstOrNull { it !in looks && soft(it) != null }
+        return (visible + others).firstOrNull { page -> if (page in looks) (looksFrom[page] ?: Int.MAX_VALUE) * 3L / 2 < softWidth && picture(Piece.Soft(page, softWidth)) != null else soft(page) != null }
     }
 
-    private fun soft(page: Int): Picture? = viewport?.let { thumbnail(page, RenderPlan.softWidth(it.frame)) }
+    /** The view's soft page, else the widest of the others. */
+    private fun soft(page: Int): Piece.Soft? =
+        Piece.Soft(page, softWidth).takeIf { picture(it) != null } ?: engine.pictures.keys { it.document == id && it.piece.page == page && it.piece is Piece.Soft }.map { it.piece as Piece.Soft }.maxByOrNull { it.width }
 
     private suspend fun CoroutineScope.lookAt(page: Int) {
         val pictures = async { guide.pictures(page) }
+        val known = page in looks
         val soon = withTimeoutOrNull(LOOK_WAIT_MILLIS) { pictures.await() }
-        if (soon != null) return lookAt(page, soon)
-        // A file that takes long to read, a damaged one: print until then
-        looks[page] = PageLook.PLAIN
-        launch { lookAt(page, pictures.await()) }
+        if (soon != null) return lookAt(page, soon, known)
+        // A file that takes long to read, a damaged one: until then print, or as it was seen in a smaller picture
+        if (!known) looks[page] = PageLook.PLAIN
+        looksFrom.remove(page)
+        launch { lookAt(page, pictures.await(), known) }
     }
 
-    /** Leaves the page unknown when its own picture has gone from memory: it is looked at once it is drawn again. */
-    private suspend fun lookAt(page: Int, pictures: List<PageBox>) {
+    /** When the page's picture has gone from memory the page is looked at once it is drawn again; until then it stays unknown, or as it was [known]. */
+    private suspend fun lookAt(page: Int, pictures: List<PageBox>, known: Boolean) {
         if (pictures.isEmpty()) {
             looks[page] = PageLook.PLAIN
+            looksFrom.remove(page)
             return
         }
-        val soft = soft(page)?.image?.asAndroidBitmap()
-        if (soft == null) looks.remove(page) else looks[page] = withContext(Dispatchers.Default) { PageLook.of(soft.pixels(), pictures) }
+        val soft = soft(page)
+        val image = soft?.let { picture(it) }?.image?.asAndroidBitmap()
+        if (image == null) {
+            if (known) looksFrom[page] = 0 else looks.remove(page)
+            return
+        }
+        looks[page] = withContext(Dispatchers.Default) { PageLook.of(image.pixels(), pictures) }
+        looksFrom[page] = soft.width
     }
 
-    /** The pages a grid shows, [width] pixels wide and [ahead] more on both sides; null when it is gone. */
-    fun showThumbnails(shown: Thumbnails?) {
-        if (thumbnails == shown) return
-        thumbnails = shown
+    /** The pages a [grid] shows; null when it is gone. */
+    fun showThumbnails(grid: Any, shown: Thumbnails?) {
+        if (shown == null) grids.remove(grid) else grids[grid] = shown
+        val last = grids.values.lastOrNull()
+        if (thumbnails == last) return
+        thumbnails = last
         publish()
+    }
+
+    // The strip of pages
+
+    /** Opens the strip where the grid of the contents sheet stands: with the current page second when that one is seen there. */
+    fun openBeside() {
+        val seen = thumbnails?.shown
+        besideFrom = seen?.first?.takeIf { currentPage !in seen }
+        besideOpenings++
+        beside = true
+    }
+
+    fun closeBeside() {
+        if (!beside) return
+        // The last try, still waiting for its page to be drawn, belongs to the search
+        leaving?.invoke()
+        beside = false
+        wayBack.triesOver(shownLast?.currentPage() ?: aimedPage)
+        // Back where the search began: nothing to go back to
+        val step = wayBack.last
+        val view = shownLast
+        if (step != null && view != null && step.sideways == view.frame.sideways && !Jump(view, step.place).isAway) wayBack.forget()
+        tellWayBack()
     }
 
     private fun setMoving(value: Boolean) {
@@ -310,11 +381,27 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     // The view
 
-    fun frameChanged(frame: Frame) {
+    /** The view has another size, or another room at its edges. [rest]: the one it will have in a moment, when it is on its way there. */
+    fun frameChanged(frame: Frame, rest: Frame = frame) {
+        val known = this.rest == rest
+        this.rest = rest
+        if (viewport?.frame == frame) {
+            if (!known) publish()
+            return
+        }
+        val before = viewport
+        if (before == null) {
+            this.frame = frame
+            return show(Viewport.at(layout, frame, held ?: Place.START))
+        }
+        // A zoom or a jump goes on while the bar or the strip moves
+        if ((target != null || zoomEnd != null) && !before.frame.isTurned(frame)) {
+            this.frame = frame
+            return show(before)
+        }
         finishZoom()
-        val old = viewport
-        if (old?.frame == frame) return
-        if (old == null) return show(Viewport.at(layout, frame, held ?: Place.START))
+        val old = viewport ?: before
+        this.frame = frame
         // A jump is made in the old frame: in the new one it is over
         target?.let { (place, spot) ->
             leaving?.invoke()
@@ -322,14 +409,16 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             held = place
             asked = spot
         }
-        val place = held ?: old.place()
+        // The bar comes back over the document's end: that stays clear of the toolbar
+        val place = held ?: if (rest.top > old.frame.top && !old.frame.isTurned(rest)) old.placeUnder(rest) else old.place()
         held = place
         zooms[old.frame.sideways] = old.zoom
         val zoom = if (old.frame.sideways == frame.sideways) old.zoom else zooms[frame.sideways] ?: 1.0
         show(Viewport.at(layout, frame, place.copy(zoom = zoom)))
     }
 
-    private val Frame.sideways: Boolean get() = width > height
+    /** Whether [other] is that of a phone turned or of another window, not only with another room for the bar or the strip. */
+    private fun Frame.isTurned(other: Frame): Boolean = sideways != other.sideways || height != other.height
 
     /** Moves the page with the finger by [delta]; returns how much of it the page took. */
     fun drag(delta: Offset): Offset {
@@ -347,12 +436,15 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         move(spot, spec, to = { it.placeOf(spot) }) { _, _ -> }
     }
 
-    /** Goes to [spot], which the reader has asked for, and remembers the place left (SPEC §6.8.3); [onLeft] when there is something to go back to. */
-    suspend fun jumpTo(spot: Spot, spec: AnimationSpec<Float>, onLeft: () -> Unit = {}) {
+    /** Goes to [spot], which the reader has asked for, and remembers the place left (SPEC §6.8.3); [onLeft] when there is something to go back to. [tries]: one of the pages tried from the strip. */
+    suspend fun jumpTo(spot: Spot, spec: AnimationSpec<Float>, tries: Boolean = false, onLeft: () -> Unit = {}) {
+        // The strip still takes taps on its way out
+        if (tries && !beside) return
         val to = spot.copy(page = spot.page.coerceIn(0, pageCount - 1))
         move(to, spec, to = { it.placeOf(to) }) { left, way ->
             if (way.isAway) {
-                wayBack.left(left, way.end(layout).currentPage())
+                val landing = way.end(layout).currentPage()
+                if (tries) wayBack.tried(left, landing) else wayBack.left(left, landing)
                 onLeft()
             }
         }
@@ -387,6 +479,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         motion = me
         // Stopped half way it stays where it is
         leavePlace()
+        jump = way
         target = place to asked
         leaving = {
             leaving = null
@@ -394,7 +487,6 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             tellWayBack()
         }
         flinging = true
-        jump = way
         tellWayBack()
         publish()
         try {
@@ -540,10 +632,14 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         if (!isAtWidth(before)) return zoomTo(1.0, at.x.toDouble(), at.x.toDouble(), at.y.toDouble(), spec)
         val column = withTimeoutOrNull(TEXT_WAIT_MILLIS) { columnAt(before, at) }
         // Turned while the text was read: the finger was somewhere else
-        val start = viewport?.takeIf { it.frame == before.frame } ?: return
+        val start = viewport?.takeIf { !before.frame.isTurned(it.frame) } ?: return
+        // The page may have moved under the finger with the bar or the strip
+        val wider = start.frame.page.toDouble() / before.frame.page
+        val x = start.rect(0).left + (at.x - before.rect(0).left) * wider
+        val y = start.frame.top + (at.y - before.frame.top) * wider
         val zoom = column?.let { start.zoomForColumn(it.start, it.endInclusive, side.toDouble()) }
-        if (zoom == null) zoomTo(DOUBLE_TAP_ZOOM, at.x.toDouble(), at.x.toDouble(), at.y.toDouble(), spec)
-        else zoomTo(zoom, start.acrossOnScreen((column.start + column.endInclusive) / 2), start.frame.width / 2.0, at.y.toDouble(), spec)
+        if (zoom == null) zoomTo(DOUBLE_TAP_ZOOM, x, x, y, spec)
+        else zoomTo(zoom, start.acrossOnScreen((column.start + column.endInclusive) / 2), start.frame.width / 2.0, y, spec)
     }
 
     private fun isAtWidth(view: Viewport): Boolean = abs(view.zoom - 1) < 0.01
@@ -629,9 +725,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     fun picture(piece: Piece): Picture? = engine.pictures[PictureKey(id, piece)]
 
-    /** Everything in memory of the page that isn't at the size asked for: shown stretched until the right pieces come. The soft page first, so it lies lowest. */
+    /** Everything in memory of the page that isn't at the size asked for: shown stretched until the right pieces come. The soft pages first, so they lie lowest, and of them the smallest. */
     fun standIns(page: Int, pageWidth: Int): List<Piece> =
-        engine.pictures.keys { it.document == id && it.piece.page == page && (it.piece as? Piece.Tile)?.pageWidth != pageWidth }.map { it.piece }.sortedBy { it is Piece.Tile }
+        engine.pictures.keys { it.document == id && it.piece.page == page && (it.piece as? Piece.Tile)?.pageWidth != pageWidth }.map { it.piece }.sortedBy { (it as? Piece.Soft)?.width ?: Int.MAX_VALUE }
 
     /** The color shown at a point of the screen, from the soft page in memory; blank paper where that isn't drawn yet, null beside the paper. */
     fun colorAt(x: Double, y: Double, colors: PageColors): PixelColor? {
@@ -767,7 +863,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     }
 
     /** Whether the page view shows it, not only a grid. */
-    private fun isOfView(piece: Piece): Boolean = piece !is Piece.Soft || viewport?.let { piece.width == RenderPlan.softWidth(it.frame) } != false
+    private fun isOfView(piece: Piece): Boolean = piece !is Piece.Soft || softWidth == 0 || piece.width == softWidth
 
     /** Times only, in a debug build only: nothing about the document (LOGIKA §6). */
     private fun logTime(piece: Piece, began: Long) {

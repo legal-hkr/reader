@@ -4,12 +4,10 @@ package sh.hnet.reader.ui.reading
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -36,13 +33,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -51,9 +45,6 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,15 +53,12 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -79,20 +67,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import sh.hnet.reader.R
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.ContentsEntry
-import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Spot
-import sh.hnet.reader.pages.Thumbnails
 import sh.hnet.reader.ui.components.EmptyState
 import sh.hnet.reader.ui.components.GridFastScroller
 import sh.hnet.reader.ui.components.TooltipIconButton
@@ -112,22 +94,23 @@ private val OVER_SHEET_LANDSCAPE = 24.dp
  *
  * @param pages The colors the document's pages are shown in
  * @param onJump A place was chosen; the sheet is on its way out
+ * @param onBeside The pages are wanted beside the page, the sheet is on its way out too; null where there is no room for them
  */
 @Composable
-fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> Unit, onDismiss: () -> Unit) {
+fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> Unit, onBeside: (() -> Unit)?, onDismiss: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val part = document.part ?: if (document.contents?.isEmpty == true) ContentsPart.PAGES else ContentsPart.CONTENTS
     // Once: the rows can still be tapped while the sheet goes down
     var chosen by remember { mutableStateOf(false) }
-    val jump: (Spot) -> Unit = {
-        if (!chosen) {
-            chosen = true
-            onJump(it)
-            scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
-        }
+    fun choose(action: () -> Unit) {
+        if (chosen) return
+        chosen = true
+        action()
+        scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
     }
+    val jump: (Spot) -> Unit = { choose { onJump(it) } }
     val statusBar = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -137,8 +120,9 @@ fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> 
         modifier = Modifier.padding(top = max(if (landscape) OVER_SHEET_LANDSCAPE else OVER_SHEET, statusBar + 8.dp)),
     ) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 24.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 24.dp, end = if (landscape) 16.dp else 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(part.title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
+                if (part == ContentsPart.PAGES && onBeside != null) TooltipIconButton(R.drawable.ic_left_panel_open, stringResource(R.string.tooltip_pages_beside), { choose(onBeside) })
                 // On its side the phone has no height to spare (SPEC §6.5)
                 if (landscape) Parts(part) { document.part = it }
             }
@@ -246,10 +230,6 @@ private fun ContentsRow(entry: ContentsEntry, current: Boolean, unfolded: Boolea
 private val CELL = 96.dp
 private val CELL_GAP = 8.dp
 private val GRID_SIDE = 16.dp
-private val PAGE_CORNER = RoundedCornerShape(6.dp)
-
-/** A page higher than this many of its widths (a till receipt) is shown narrower: else it would take several screens. */
-private const val HIGHEST_PAGE = 2.0
 
 /** The document's pages as small pictures (SPEC §6.10.2), opened with the current one in the second row. */
 @Composable
@@ -260,16 +240,7 @@ private fun PagesGrid(document: DocumentState, colors: PageColors, onJump: (Spot
         val cell = with(LocalDensity.current) { ((room - CELL_GAP * (columns - 1)) / columns).roundToPx() }
         val current = remember(document) { document.currentPage }
         val grid = rememberLazyGridState((current - columns).coerceAtLeast(0))
-        // The soft pages of the page view, when they are about as large: one picture for both
-        val soft = document.viewport?.let { RenderPlan.softWidth(it.frame) } ?: 0
-        val width = if (soft in cell..cell * 3 / 2) soft else cell
-
-        LaunchedEffect(document, grid, width, columns) {
-            snapshotFlow { grid.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let { it.first().index..it.last().index } }.filterNotNull().collect {
-                document.showThumbnails(Thumbnails(it, width, ahead = 2 * columns))
-            }
-        }
-        DisposableEffect(document) { onDispose { document.showThumbnails(null) } }
+        val width = shownThumbnails(document, grid, cell, columns)
 
         LazyVerticalGrid(
             GridCells.Fixed(columns),
@@ -284,43 +255,5 @@ private fun PagesGrid(document: DocumentState, colors: PageColors, onJump: (Spot
         val pages = document.pageCount
         val label = stringResource(R.string.label_number_of)
         GridFastScroller(grid, pages, { label.format(it + 1, pages) }, Modifier.align(Alignment.TopEnd))
-    }
-}
-
-/** A page and its number; blank paper until it is drawn. */
-@Composable
-private fun PageCell(document: DocumentState, pages: PageColors, page: Int, width: Int, current: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val ratio by remember(document, page) { derivedStateOf { document.ratio(page) } }
-    val picture by remember(document, page, width) {
-        derivedStateOf {
-            document.drawn
-            document.thumbnail(page, width)?.image
-        }
-    }
-    val alpha by animateFloatAsState(if (picture == null) 0f else 1f, MaterialTheme.motionScheme.fastEffectsSpec(), label = "page")
-    val failed = picture == null && (page in document.failures || page in document.thumbnailFailures)
-    Column(Modifier.clip(PAGE_CORNER).clickable(onClickLabel = stringResource(R.string.title_go_to_page), role = Role.Button, onClick = onClick).semantics { selected = current }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(
-            Modifier
-                .fillMaxWidth(min(1.0, HIGHEST_PAGE / ratio).toFloat())
-                .aspectRatio((1 / ratio).toFloat())
-                .clip(PAGE_CORNER)
-                .drawBehind {
-                    if (failed) return@drawBehind drawRect(colors.surfaceContainer)
-                    val whole = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                    drawPaper(pages, document.look(page), IntOffset.Zero, whole) { print -> picture?.let { with(print) { draw(it, IntOffset.Zero, whole, alpha) } } }
-                }
-                .border(if (current) 3.dp else 1.dp, if (current) colors.primary else colors.outlineVariant, PAGE_CORNER),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (failed) Icon(painterResource(R.drawable.ic_broken_image), contentDescription = null, tint = colors.onSurfaceVariant)
-        }
-        Text(
-            (page + 1).toString(),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (current) colors.onPrimary else colors.onSurface,
-            modifier = Modifier.then(if (current) Modifier.background(colors.primary, CircleShape) else Modifier).padding(horizontal = 10.dp, vertical = 2.dp),
-        )
     }
 }

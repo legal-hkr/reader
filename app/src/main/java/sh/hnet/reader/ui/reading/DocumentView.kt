@@ -17,10 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -39,7 +39,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -85,12 +84,13 @@ private const val COLUMN_TANGENT = 0.577f
  * The pages one under another (SPEC §5.1). Scrolling, zoom and drawing share one record of the place, [DocumentState.viewport]; what is drawn is whatever of it is in memory, stretched until the sharp pieces come.
  *
  * @param colors Those pages are shown in; the theme's have to go with them
- * @param side The room kept free of a page at both edges as long as it isn't zoomed: the camera's
- * @param topRoom The room kept above the first page and under the top bar, [bottomRoom] the one under the last page: the same whether the bars show or not
+ * @param room The width it has beside the strip of pages, and the room kept free of a page at both edges as long as it isn't zoomed: the camera's. The view itself is laid out in it with [beside]
+ * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
+ * @param bottomRoom The one under the last page: the same whether the bars show or not
  * @param onTap A single tap on the page, [onLink] one on a link
  */
 @Composable
-fun DocumentView(state: DocumentState, colors: PageColors, side: Dp, topRoom: Dp, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -99,15 +99,24 @@ fun DocumentView(state: DocumentState, colors: PageColors, side: Dp, topRoom: Dp
     // Which of them is seen on the document's own paper differs between themes and palettes
     val marks = MaterialTheme.colorScheme.run { listOf(primaryFixedDim, inversePrimary, primaryContainer, onPrimaryFixedVariant, secondaryFixedDim, secondaryContainer, onSecondaryFixedVariant) }
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= TABLET_WIDTH_DP
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val measure = {
+    // Called while laying out: again with each step of the strip and of the bar, and before that step is drawn
+    val measure = { size: IntSize ->
         if (size.width > 0 && size.height > 0) with(density) {
-            val room = size.width - 2 * side.roundToPx()
-            val page = if (tablet) min(room, WIDEST_PAGE.roundToPx()) else room
-            state.frameChanged(Frame(size.width, size.height, topRoom.roundToPx(), bottomRoom.roundToPx(), PAGE_GAP.toPx().toDouble(), side.roundToPx(), page))
+            val part = room.part()
+            val whole = size.width + room.taken(this, part)
+            fun frame(part: Float, top: Dp): Frame {
+                val width = whole - room.taken(this, part)
+                val side = room.side(part).roundToPx()
+                val free = width - 2 * side
+                val page = if (tablet) min(free, WIDEST_PAGE.roundToPx()) else free
+                return Frame(width, size.height, top.roundToPx(), bottomRoom.roundToPx(), PAGE_GAP.toPx().toDouble(), side, page, sideways = whole > size.height)
+            }
+            val now = frame(part, bar.now)
+            // Only the room is watched: the view would be laid out for every step of a scroll too
+            Snapshot.withoutReadObservation { state.frameChanged(now, rest = frame(room.end, bar.end)) }
         }
     }
-    LaunchedEffect(state, side, topRoom, bottomRoom, density, tablet) { measure() }
+    val side = room.side(room.end)
 
     // A new picture fades in: frames are drawn until the last one is opaque
     var tick by remember { mutableIntStateOf(0) }
@@ -120,10 +129,10 @@ fun DocumentView(state: DocumentState, colors: PageColors, side: Dp, topRoom: Dp
     Canvas(
         modifier
             .fillMaxSize()
-            .onSizeChanged {
-                // At once, before this frame is drawn: no moment without the page
-                size = it
-                measure()
+            .layout { measurable, constraints ->
+                val content = measurable.measure(constraints)
+                measure(IntSize(content.width, content.height))
+                layout(content.width, content.height) { content.place(0, 0) }
             }
             .clipToBounds()
             .overscroll(overscroll)

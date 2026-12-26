@@ -21,6 +21,32 @@ class ViewportTest {
     }
 
     @Test
+    fun goesToTheEdgeWithTheTopBarAndBack() {
+        val hidden = portrait.copy(top = 0)
+        val read = Viewport.at(document, portrait, Place(20, 0.4, 0.1, 1.5))
+        val up = Viewport.at(document, hidden, read.place())
+        assertEquals(read.rect(20).top - 300, up.rect(20).top)
+        assertEquals(read.rect(20), Viewport.at(document, portrait, up.place()).rect(20))
+        // The end of the document stays clear of the toolbar, so there is nowhere to go
+        val end = read.movedBy(0.0, 1e9)
+        assertEquals(end.rect(499), Viewport.at(document, hidden, end.place()).rect(499))
+    }
+
+    @Test
+    fun theEndStaysWhereItIsWhenTheTopBarComesBack() {
+        val hidden = portrait.copy(top = 0)
+        val end = Viewport.at(document, hidden, Place(20, 0.4, 0.1, 1.0)).movedBy(0.0, 1e9)
+        val place = end.placeUnder(portrait)
+        // At each step of the bar's way
+        for (top in listOf(1, 150, 299, 300)) assertEquals(end.rect(499).bottom.toDouble(), Viewport.at(document, portrait.copy(top = top), place).rect(499).bottom.toDouble(), 1.0)
+        // Elsewhere, and in a document that fits on the screen, the line at the top is kept
+        val read = Viewport.at(document, hidden, Place(20, 0.4, 0.1, 1.0))
+        assertEquals(read.place(), read.placeUnder(portrait))
+        val short = Viewport.at(PageLayout.of(1, 0.6), hidden, Place.START)
+        assertEquals(short.place(), short.placeUnder(portrait))
+    }
+
+    @Test
     fun progressGoesEvenlyByPages() {
         // Pages of very different heights: the thumb's way is the same for each
         val mixed = document.with((0 until 250).associateWith { 0.4 })

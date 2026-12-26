@@ -10,6 +10,9 @@ class WayBack {
     // The page the jump has led to
     private var landing = 0
 
+    // Pages are being tried one after another from the strip beside the page
+    private var trying = false
+
     /** The place the last jump was made from. */
     var last: Step? = null
         private set
@@ -17,16 +20,31 @@ class WayBack {
     fun left(step: Step, landing: Int) {
         last = step
         this.landing = landing
+        trying = false
+    }
+
+    /** One page more was tried from the strip: all of them until [triesOver] are one jump, made from where the first one began (SPEC §6.10.4). */
+    fun tried(step: Step, landing: Int) {
+        if (!trying || last == null) last = step
+        this.landing = landing
+        trying = true
+    }
+
+    /** The strip was closed while the reader stood at [page]: what they looked at on the way there was part of the search. */
+    fun triesOver(page: Int) {
+        if (trying) landing = page
+        trying = false
     }
 
     /** The reader is back at the last place, or on the way to the beginning. */
     fun forget() {
         last = null
+        trying = false
     }
 
     /** The reader has moved by themselves to [page]: far enough from where the jump had led, that is where they read now. */
     fun readAt(page: Int) {
-        if (abs(page - landing) > NEAR_PAGES) forget()
+        if (!trying && abs(page - landing) > NEAR_PAGES) forget()
     }
 
     private companion object {

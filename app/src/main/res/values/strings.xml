@@ -172,4 +172,8 @@
     <string name="desc_view_scope">Applies only to this document.</string>
     <string name="desc_reading_dark">dark pages</string>
     <string name="desc_dark_pages_all">In all documents, unless set otherwise in “View”.</string>
+
+    <!-- The strip of pages beside the page (stage 3b) -->
+    <string name="tooltip_pages_beside">Show beside the page</string>
+    <string name="content_description_close_previews">Close page previews</string>
 </resources>

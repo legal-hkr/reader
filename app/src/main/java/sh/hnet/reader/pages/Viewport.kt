@@ -5,9 +5,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The view's own measures in pixels. [top] and [bottom] are the room the document always keeps under the top bar and the toolbar, whether they show or not (SPEC §5.1). [side] is the same at both edges: a page starts between them, clear of the camera, and one that is wider goes on under them, but can always be moved out from there. [page] is a page's width at the zoom of 1: all there is between the sides, except on a tablet (SPEC §10).
+ * The view's own measures in pixels. [top] is the room under the top bar, only the camera's when that is hidden (the owner, 26 Dec 2026); [bottom] the one the document always keeps under the toolbar, whether it shows or not. [side] is the same at both edges: a page starts between them, clear of the camera, and one that is wider goes on under them, but can always be moved out from there. [page] is a page's width at the zoom of 1: all there is between the sides, except on a tablet (SPEC §10). [sideways]: the window is wider than high, whatever the strip of pages has left of it.
  */
-data class Frame(val width: Int, val height: Int, val top: Int, val bottom: Int, val gap: Double, val side: Int = 0, val page: Int = width - 2 * side) {
+data class Frame(val width: Int, val height: Int, val top: Int, val bottom: Int, val gap: Double, val side: Int = 0, val page: Int = width - 2 * side, val sideways: Boolean = width > height) {
     /** Between the sides. */
     val room: Int get() = width - 2 * side
 
@@ -92,6 +92,9 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
 
     /** The same of a [place] that may not be the one shown. */
     fun isStart(place: Place): Boolean = place.page <= 0 && place.down * layout.ratio(0) * unit <= gap
+
+    /** The place to keep when the room under the top bar grows to that of [other]: at the end of the document its end, else the line at the top. */
+    fun placeUnder(other: Frame): Place = if (!isAtStart && y >= atEnd.y - 0.5) at(layout, other, place()).atEnd.place() else place()
 
     /** The same zoom at another [part] of the way: what [progress] says of the view given back. */
     fun atProgress(part: Double): Viewport {
