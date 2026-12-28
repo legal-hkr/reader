@@ -24,6 +24,9 @@ class PageText(val size: PageSize, val words: List<Word>)
 interface DocumentSource : Closeable {
     val pageCount: Int
 
+    /** Whether it gives the text of its pages at all; without it a page of text looks like a picture. */
+    val givesText: Boolean
+
     fun size(page: Int): PageSize
 
     /** Draws the part of the page that starts at [left], [top] and is as large as [bitmap], with the whole page [pageWidth] × [pageHeight] pixels large. The bitmap comes with paper on it. */
@@ -34,6 +37,9 @@ interface DocumentSource : Closeable {
 
     /** Reads the page's words, step by step: nulls while there is more to read, the text at last. */
     fun text(page: Int): Sequence<PageText?>
+
+    /** Where the [count] letters of a page from the index [from] on begin, and where the last one ends, in the document's units; null when it can't be told. */
+    fun letters(page: Int, from: Int, count: Int): IntArray?
 
     /** Writes the document, opened with its password, into [target] without one, and closes [target]. The system doesn't say when that fails: look at what was written. */
     fun writeWithoutPassword(target: ParcelFileDescriptor)

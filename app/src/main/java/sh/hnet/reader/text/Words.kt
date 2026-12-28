@@ -8,8 +8,19 @@ data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     fun union(other: Box) = Box(minOf(left, other.left), minOf(top, other.top), maxOf(right, other.right), maxOf(bottom, other.bottom))
 }
 
-/** A word of a page, or a part of one: where it is, how many letters it has and which line of the text it belongs to. */
-data class Word(val box: Box, val letters: Int, val line: Int)
+/**
+ * A word of a page, or a part of one: where it is, how many letters it has and which line of the text it belongs to.
+ *
+ * @param from The index of its first character on the page, [NOWHERE] when it isn't known
+ * @param text Its characters, one for each letter; [BROKEN] at its end is the hyphen of a word that goes on in the next line
+ * @param goesOn It belongs to the word before it: only something the system leaves out of its text lies between them
+ * @param signs What stands for each letter, where that isn't one character of [text]
+ */
+data class Word(val box: Box, val letters: Int, val line: Int, val from: Int = NOWHERE, val text: String = "", val goesOn: Boolean = false, val signs: List<String>? = null) {
+    val isBroken: Boolean get() = text.lastOrNull()?.code == BROKEN
+}
+
+const val NOWHERE = -1
 
 /** What the system says about the text from one index to another: a box for each line of it. Which indexes it took it doesn't say: its answer has only points there. */
 class Selected(val text: String, val boxes: List<Box>)
@@ -24,7 +35,7 @@ private const val MOST_WORDS = 5000
 private const val MOST_EMPTY = 4
 
 /** Stands for the hyphen of a word broken at a line's end: one character of the page, which the system gives as "-", a return and a new line. */
-private const val BROKEN = 2
+const val BROKEN = 2
 
 /**
  * The words of a page with their places. The system gives boxes only by lines, and its line runs on through both columns when the file holds the page row by row (tables and forms always do); so the words are asked for one by one.
@@ -39,7 +50,7 @@ fun readWords(select: (from: Int, until: Int) -> Selected?): Sequence<List<Word>
         return@sequence
     }
     if (whole.text.count { it.isWhitespace() } > MOST_WORDS) {
-        yield(whole.boxes.mapIndexed { line, box -> Word(box, whole.text.length / whole.boxes.size, line) })
+        yield(readLines(select, whole, first(select)))
         return@sequence
     }
     val reader = WordReader(select, printed(whole.text))
@@ -54,6 +65,44 @@ fun readWords(select: (from: Int, until: Int) -> Selected?): Sequence<List<Word>
     }
     yield(reader.words)
 }
+
+/** Whole lines in place of words, with their texts when these can be told from one another. [from]: the index of the page's first printed character. */
+private fun readLines(select: (from: Int, until: Int) -> Selected?, whole: Selected, from: Int): List<Word> {
+    val plain = whole.boxes.mapIndexed { line, box -> Word(box, whole.text.length / whole.boxes.size, line) }
+    val characters = whole.text.codePoints().toArray()
+    val lines = ArrayList<Word>()
+    val line = StringBuilder()
+    // The indexes of the line's first character and of the next one to come
+    var start = from
+    var index = from
+
+    /** False when there are more lines than boxes. */
+    fun end(): Boolean {
+        val first = line.indexOfFirst { !isBlank(it.code) }
+        if (first >= 0) {
+            val text = line.trimEnd { isBlank(it.code) }.substring(first)
+            val box = whole.boxes.getOrNull(lines.size) ?: return false
+            lines += Word(box, text.codePointCount(0, text.length), lines.size, start + first, text)
+        }
+        line.clear()
+        start = index
+        return true
+    }
+
+    var at = 0
+    while (at < characters.size) {
+        // The hyphen of a broken word is one index with the line's end in it, one that was printed as such is three
+        val isBroken = isLineEnd(characters, at) && select(index, index + 1)?.text?.endsWith('\n') == true
+        val character = if (isBroken) BROKEN else characters[at]
+        line.appendCodePoint(character)
+        at += if (isBroken) 3 else 1
+        index++
+        if ((isBroken || character == '\n'.code) && !end()) return plain
+    }
+    return if (end() && lines.size == plain.size) lines else plain
+}
+
+private fun isLineEnd(all: IntArray, at: Int) = at + 2 < all.size && all[at] == '-'.code && all[at + 1] == '\r'.code && all[at + 2] == '\n'.code
 
 /** The index of the first printed character: nothing is there up to it. */
 private fun first(select: (from: Int, until: Int) -> Selected?): Int {
@@ -80,10 +129,30 @@ private class WordReader(private val select: (from: Int, until: Int) -> Selected
     private var skipped = false
 
     fun read(from: Int, until: Int) {
+        val before = words.size
+        val text = readPart(from, until)
+        if (text != null) join(before, text)
+    }
+
+    /** Puts together what the text has without a blank in between, from the word [first] on: a sign the system leaves out has an index, but isn't there when it is asked for, just as a space. */
+    private fun join(first: Int, text: String) {
+        var at = 0
+        for (word in first until words.size) {
+            val start = at
+            while (at < text.length && isBlank(text[at].code)) at++
+            val own = words[word].text.replace(BROKEN.toChar(), '-')
+            if (!text.startsWith(own, at)) return
+            if (word > first && start == at && words[word].line == words[word - 1].line) words[word] = words[word].copy(goesOn = true)
+            at += own.length
+        }
+    }
+
+    /** Returns the text when it had to be read in pieces. */
+    private fun readPart(from: Int, until: Int): String? {
         val chunk = select(from, until)
         if (chunk == null) {
             skipped = true
-            return
+            return null
         }
         val characters = characters(chunk.text, until - from) ?: last(chunk.text, from)
         if (characters != null) {
@@ -92,39 +161,39 @@ private class WordReader(private val select: (from: Int, until: Int) -> Selected
         } else if (until - from > 1) {
             // The text doesn't go index by index here: smaller and smaller pieces, down to single characters
             val middle = (from + until) / 2
-            read(from, middle)
-            read(middle, until)
+            readPart(from, middle)
+            readPart(middle, until)
+            return chunk.text
         } else {
             left -= printed(chunk.text)
-            if (chunk.text.isNotBlank()) add(chunk, 1)
+            if (chunk.text.isNotBlank()) add(chunk, 1, from, chunk.text.trim())
             if ('\n' in chunk.text) line++
         }
+        return null
     }
 
     /** The characters of a text by their indexes; null when there aren't [count] of them. */
     private fun characters(text: String, count: Int): IntArray? {
         val all = text.codePoints().toArray()
         if (all.size == count) return all
-        val broken = all.indices.filter { isBroken(all, it) }
+        val broken = all.indices.filter { isLineEnd(all, it) }
         if (broken.isEmpty() || all.size - 2 * broken.size != count) return null
         val characters = IntArray(count)
         var at = 0
         for (i in characters.indices) {
-            val isBroken = isBroken(all, at)
+            val isBroken = isLineEnd(all, at)
             characters[i] = if (isBroken) BROKEN else all[at]
             at += if (isBroken) 3 else 1
         }
         return characters
     }
 
-    private fun isBroken(all: IntArray, at: Int) = at + 2 < all.size && all[at] == '-'.code && all[at + 1] == '\r'.code && all[at + 2] == '\n'.code
-
     /** The page's last characters, from the index [from] on: fewer than were asked for. */
     private fun last(text: String, from: Int): IntArray? {
         if (printed(text) < left) return null
         val length = text.codePointCount(0, text.length)
         val all = text.codePoints().toArray()
-        for (count in setOf(length, length - 2 * all.indices.count { isBroken(all, it) })) {
+        for (count in setOf(length, length - 2 * all.indices.count { isLineEnd(all, it) })) {
             // Ends there, and not before
             if (select(from, from + count)?.text == text && (count == 1 || select(from, from + count - 1)?.text != text)) return characters(text, count)
         }
@@ -141,16 +210,16 @@ private class WordReader(private val select: (from: Int, until: Int) -> Selected
             }
             val start = at
             while (at < characters.size && !isBlank(characters[at]) && (at == start || characters[at - 1] != BROKEN)) at++
-            add(if (start == 0 && at == characters.size) chunk else select(from + start, from + at), at - start)
+            add(if (start == 0 && at == characters.size) chunk else select(from + start, from + at), at - start, from + start, String(characters, start, at - start))
             if (characters[at - 1] == BROKEN) line++
         }
     }
 
-    private fun add(selected: Selected?, letters: Int) {
+    private fun add(selected: Selected?, letters: Int, from: Int, text: String) {
         val box = selected?.boxes?.reduceOrNull(Box::union) ?: return
         val last = words.lastOrNull()
         if (skipped && last != null && last.line == line && minOf(last.box.bottom, box.bottom) - maxOf(last.box.top, box.top) < minOf(last.box.height, box.height) / 2) line++
         skipped = false
-        words += Word(box, letters, line)
+        words += Word(box, letters, line, from, text)
     }
 }

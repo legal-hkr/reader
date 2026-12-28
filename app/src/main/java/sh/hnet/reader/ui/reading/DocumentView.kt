@@ -10,13 +10,16 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.magnifier
 import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -27,11 +30,18 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +51,7 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -55,7 +66,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.pages.Frame
+import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.pages.PageRect
 import sh.hnet.reader.pages.Picture
@@ -63,6 +76,7 @@ import sh.hnet.reader.pages.Piece
 import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Taps
 import sh.hnet.reader.pages.Viewport
+import sh.hnet.reader.text.Box as TextBox
 
 /** The gap between two pages at the width (SPEC §5.1); it grows with the zoom. */
 internal val PAGE_GAP = 8.dp
@@ -88,14 +102,32 @@ private const val COLUMN_TANGENT = 0.577f
  * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
  * @param bottomRoom The one under the last page: the same whether the bars show or not
  * @param onTap A single tap on the page, [onLink] one on a link
+ * @param onPicture A long press on a page that is only a picture, where there is no text to select
  */
 @Composable
-fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val tapped by rememberUpdatedState(onTap)
     val followed by rememberUpdatedState(onLink)
+    val pressedPicture by rememberUpdatedState(onPicture)
+    val haptic = LocalHapticFeedback.current
+    val selection = state.selection
+    // Not with every step of a scroll: they are the page's own
+    val selected by remember(selection) { derivedStateOf { selection.current?.boxes() } }
+    // What each line is printed on, as soon as it is on the screen; anew when the page is drawn anew
+    val papers by remember(state, colors) {
+        derivedStateOf(neverEqualPolicy()) {
+            state.drawn
+            state.softWidth
+            selection.current?.on?.let { state.look(it.page) }
+            HashMap<TextBox, Color>()
+        }
+    }
+    val handles = MaterialTheme.colorScheme.run { listOf(primary, inversePrimary) }
+    // Print at the width is small; read closely it needs only what the system's own text fields have
+    val lens by remember(state) { derivedStateOf { if ((state.viewport?.zoom ?: 1.0) < CLOSE_ZOOM) LENS else LENS_CLOSE } }
     // Which of them is seen on the document's own paper differs between themes and palettes
     val marks = MaterialTheme.colorScheme.run { listOf(primaryFixedDim, inversePrimary, primaryContainer, onPrimaryFixedVariant, secondaryFixedDim, secondaryContainer, onSecondaryFixedVariant) }
     val tablet = LocalConfiguration.current.smallestScreenWidthDp >= TABLET_WIDTH_DP
@@ -136,8 +168,9 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
             }
             .clipToBounds()
             .overscroll(overscroll)
+            .magnifier(sourceCenter = { selection.lens() }, zoom = lens)
             .pointerInput(state, overscroll, zoomSpec, side) {
-                readingGestures(state, overscroll, onTap = { tapped() }, onLink = { followed(it) }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
+                readingGestures(state, overscroll, haptic, onTap = { tapped() }, onLink = { followed(it) }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
             },
     ) {
         // Read here, so that a new picture and a step of the crossfade draw again without composing
@@ -146,6 +179,16 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
         val view = state.viewport ?: return@Canvas
         drawPages(state, colors, view, System.nanoTime())
         state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
+        val on = selection.current?.on ?: return@Canvas
+        val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
+        fun paper(box: TextBox) = papers.getOrPut(box) { state.paperOf(on.page, box.partOf(on.size), colors) }
+        drawSelected(on, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
+        for (isEnd in listOf(false, true)) {
+            val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
+            if (handle.box.bottom < 0 || handle.box.top > size.height) continue
+            val paper = paper(if (isEnd) boxes.last() else boxes.first()).luminance()
+            drawHandle(handle, handles[clearest(handles.map { it.luminance() }, listOf(paper))])
+        }
     }
 }
 
@@ -169,6 +212,29 @@ private fun DrawScope.drawMark(link: PageLink, page: PageRect, mark: Mark) {
         val size = Size(((box.right - box.left) * page.width).toFloat() + 2 * room, ((box.bottom - box.top) * page.height).toFloat() + 2 * room)
         drawRoundRect(mark.color, Offset(left, top), size, CornerRadius(MARK_CORNER.toPx()), blendMode = mark.blend)
     }
+}
+
+private fun TextBox.partOf(page: PageSize) = PageBox(left.toDouble() / page.width, top.toDouble() / page.height, right.toDouble() / page.width, bottom.toDouble() / page.height)
+
+/** On the selected text: a rounded box for each line, as AktyPrawne's highlights (the owner, 26 Dec 2026). All lines on the same paper in one shape: where two of them meet the mark is no darker. A page may have both kinds of paper, light and dark, and a mark for one can't be seen on the other. */
+private fun DrawScope.drawSelected(on: SelectablePage, boxes: List<TextBox>, page: PageRect, markOf: (TextBox) -> Mark) {
+    val shapes = LinkedHashMap<Mark, Path>()
+    for (box in boxes) {
+        val part = box.partOf(on.size)
+        val room = TextSelection.MARK_PART * (part.bottom - part.top) * page.height
+        val area = Rect((page.left + part.left * page.width).toFloat(), (page.top + part.top * page.height - room).toFloat(), (page.left + part.right * page.width).toFloat(), (page.top + part.bottom * page.height + room).toFloat())
+        if (area.bottom > 0 && area.top < size.height) shapes.getOrPut(markOf(box)) { Path() }.addRoundRect(RoundRect(area, CornerRadius(MARK_ROUND * area.height)))
+    }
+    for ((mark, shape) in shapes) drawPath(shape, mark.color, blendMode = mark.blend)
+}
+
+/** A round drop with one corner, which points at the end of the text, as in the system's text fields. */
+private fun DrawScope.drawHandle(handle: Handle, color: Color) {
+    val round = CornerRadius(handle.box.width / 2)
+    val point = CornerRadius.Zero
+    val shape = Path()
+    shape.addRoundRect(RoundRect(handle.box, topLeft = if (handle.pointsLeft) point else round, topRight = if (handle.pointsLeft) round else point, bottomRight = round, bottomLeft = round))
+    drawPath(shape, color)
 }
 
 private fun Picture.alpha(now: Long): Float = ((now - born).toFloat() / CROSSFADE_NANOS).coerceIn(0f, 1f)
@@ -200,9 +266,10 @@ private fun DrawScope.drawPage(state: DocumentState, print: Print, page: Int, re
 }
 
 /**
- * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, a pinch that also moves, a tap, a double tap, a tap on a link, which waits for no second one.
+ * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, a pinch that also moves, a tap, a double tap, a tap on a link, which waits for no second one, a long press that selects text, and the handles of the selected text.
  */
-private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, onTap: () -> Unit, onLink: (PageLink) -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
+private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, haptic: HapticFeedback, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
+    val selection = state.selection
     val decay = splineBasedDecay<Offset>(this@readingGestures)
     val taps = Taps(viewConfiguration.doubleTapTimeoutMillis, DOUBLE_TAP_SLOP.toPx())
     // The bars wait for a second tap, so that a double tap doesn't blink them
@@ -220,14 +287,33 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         if (overscroll == null) state.drag(wanted) else overscroll.applyToScroll(wanted, NestedScrollSource.UserInput) { state.drag(it) }
     }
 
+    fun selectedOther() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+    /** While a finger that selects rests near an edge of the view, the page goes on under it. */
+    suspend fun pullPage() {
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val pull = selection.pull(PULL_ZONE.toPx(), PULL_SIDE.toPx())
+            // Squared: slow for most of the zone, so that a line can be aimed at
+            val step = Offset(pull.x * abs(pull.x), pull.y * abs(pull.y)) * (PULL_SPEED.toPx() * (now - last) / 1_000_000_000f)
+            if (step != Offset.Zero && selection.pullBy(step)) selectedOther()
+            last = now
+        }
+    }
+
     awaitEachGesture {
         val down = awaitFirstDown()
+        // The handles lie over links, and a finger on one never scrolls
+        val grabbed = selection.take(down.position, HANDLE.toPx(), HANDLE_TOUCH.toPx() / 2)
+        // With something selected a tap ends that, and does nothing else
+        val ends = selection.current != null
         // A press stops a fling, and that is all it does. A double tap's zoom goes on under it to its end; it is no tap either
         val repeated = taps.repeats(down.uptimeMillis, down.position.x, down.position.y)
-        val stopped = repeated || state.flinging || state.zooming
+        val stopped = grabbed || repeated || state.flinging || state.zooming
         val second = taps.pressed(down.uptimeMillis, down.position.x, down.position.y)
         if (second) waiting?.cancel()
-        val link = if (stopped || second) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
+        val link = if (stopped || second || ends) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
         // Not at once: a drag may begin here
         val marking = link?.let {
             launch {
@@ -235,6 +321,25 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 state.pressed = it
             }
         }
+        var selecting = grabbed
+        val holding = if (grabbed || repeated || state.zooming) null else launch {
+            // Most fingers are gone or on their way by then: their pages needn't be read
+            delay(READ_AFTER_MILLIS)
+            selection.prepare(down.position)
+            delay(viewConfiguration.longPressTimeoutMillis - READ_AFTER_MILLIS)
+            when (selection.select(down.position)) {
+                LongPress.SELECTED -> {
+                    selecting = true
+                    marking?.cancel()
+                    state.pressed = null
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                // A link on a picture is followed when the finger goes up
+                LongPress.PICTURE -> if (link == null) onPicture()
+                LongPress.NOTHING -> Unit
+            }
+        }
+        var pulling: Job? = null
         var follows = false
         if (!repeated) {
             if (!state.zooming) motion?.cancel()
@@ -252,6 +357,11 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
             dragging = true
             marking?.cancel()
             state.pressed = null
+            if (holding?.isActive == true) {
+                holding.cancel()
+                state.releaseText()
+                state.dropColumn()
+            }
             state.finishZoom()
             motion?.cancel()
             state.stopMoving()
@@ -267,6 +377,12 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     break
                 }
                 if (pressed.size > 1) {
+                    // What is selected stays
+                    if (selecting) {
+                        selecting = false
+                        pulling?.cancel()
+                        selection.end()
+                    }
                     moved()
                     pinching = true
                     inColumn = false
@@ -282,6 +398,13 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     state.pinchEnded()
                 }
                 val change = pressed.first()
+                if (selecting) {
+                    // A finger that only rests changes nothing
+                    if (pulling == null && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) pulling = launch { pullPage() }
+                    if (pulling != null && selection.moveTo(change.position)) selectedOther()
+                    change.consume()
+                    continue
+                }
                 tracker.addPointerInputChange(change)
                 val step = event.calculatePan()
                 if (!dragging) {
@@ -295,16 +418,21 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 }
                 if (dragging) change.consume()
             }
-            follows = link != null && !dragging && !up.isConsumed
+            follows = link != null && !dragging && !selecting && !up.isConsumed
         } finally {
             if (pinching) state.pinchEnded()
             marking?.cancel()
+            holding?.cancel()
+            pulling?.cancel()
+            state.releaseText()
+            if (selecting) selection.end()
             if (!follows) state.pressed = null
         }
 
         // Taken over by the system (a back swipe, the swipe for the hidden bars): Compose lifts the finger with an event already consumed. Neither a tap nor a throw
         val taken = up !== down && up.isConsumed
         when {
+            selecting -> if (taps.interrupted()) single()
             dragging -> {
                 if (taps.interrupted()) single()
                 val limit = viewConfiguration.maximumFlingVelocity
@@ -326,6 +454,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 onLink(link.second)
             }
             taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) single()
+            ends -> if (!stopped) selection.clear()
             else -> when (taps.lifted(up.uptimeMillis, up.position.x, up.position.y, stopped)) {
                 Taps.Tap.NONE -> Unit
                 Taps.Tap.FIRST -> {
@@ -345,7 +474,25 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
 private val LEAST_TOUCH = 32.dp
 private val MARK_ROOM = 2.dp
 private val MARK_CORNER = 4.dp
+
+/** The corners of the selected text are this part of a line's height, so that they grow with the text (the owner, 28 Dec 2026); AktyPrawne's highlights have the same proportion. */
+private const val MARK_ROUND = 0.2f
 private const val MARK_AFTER_MILLIS = 100L
+private const val READ_AFTER_MILLIS = 100L
+
+/** The drops under the ends of the selected text, as the system's text fields have them, and how much of the screen each takes for a finger. */
+internal val HANDLE = 24.dp
+private val HANDLE_TOUCH = 48.dp
+
+/** This close to the top or the bottom a finger that selects takes the page along, and this close to its sides. */
+private val PULL_ZONE = 64.dp
+private val PULL_SIDE = 24.dp
+
+/** How far the page goes in a second at most. */
+private val PULL_SPEED = 1200.dp
+private const val LENS = 2f
+private const val LENS_CLOSE = 1.25f
+private const val CLOSE_ZOOM = 1.8
 
 /** How far apart the taps of a double tap may be. */
 private val DOUBLE_TAP_SLOP = 48.dp

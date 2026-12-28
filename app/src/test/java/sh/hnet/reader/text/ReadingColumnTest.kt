@@ -8,7 +8,7 @@ import org.junit.Test
 import sh.hnet.reader.text.ReadingColumn.Span
 
 /** A page as the system tells about it: characters with boxes; what is on one line of the page is one line of the text, when it was written together. */
-private class FakePage {
+internal class FakePage {
     private class Character(val code: Char, val box: Box?)
 
     private val characters = ArrayList<Character>()
@@ -28,6 +28,8 @@ private class FakePage {
         }
         return this
     }
+
+    fun put(code: Int, box: Box?): FakePage = apply { characters += Character(code.toChar(), box) }
 
     fun space(): FakePage = apply { characters += Character(' ', null) }
 
@@ -91,7 +93,7 @@ class ReadingColumnTest {
     @Test
     fun wordsHaveTheirPlacesAndLines() {
         val words = FakePage().write(10, 10, "one two").line().write(10, 22, "three").words()
-        assertEquals(listOf(Word(Box(10, 10, 25, 19), 3, 0), Word(Box(28, 10, 43, 19), 3, 0), Word(Box(10, 22, 35, 31), 5, 1)), words)
+        assertEquals(listOf(Word(Box(10, 10, 25, 19), 3, 0, 0, "one"), Word(Box(28, 10, 43, 19), 3, 0, 4, "two"), Word(Box(10, 22, 35, 31), 5, 1, 9, "three")), words)
         assertTrue(FakePage().words().isEmpty())
     }
 

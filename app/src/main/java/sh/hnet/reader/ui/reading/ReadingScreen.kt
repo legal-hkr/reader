@@ -3,6 +3,7 @@
 package sh.hnet.reader.ui.reading
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.net.Uri
@@ -95,6 +96,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -119,6 +122,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -174,6 +178,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
     val ways = rememberWays((model.state as? ReadingState.Ready)?.document, snackbars, scope)
     val transition = LocalNavAnimatedContentScope.current.transition
     val actions = rememberActions(model, snackbars, onDetails = { details = true }, onSettings = onOpenSettings, onShow = { error = it })
@@ -190,8 +195,16 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val startRoom = room.calculateStartPadding(direction)
     val opened = (model.state as? ReadingState.Ready)?.document
     val strip = rememberStripRoom(opened, startRoom, room.calculateEndPadding(direction), side)
-    // The strip goes before the way back through the document. While the screen comes or goes, Back is about the screens
-    BackHandler(enabled = (strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) { if (strip.isOpen) opened?.closeBeside() else ways.back() }
+    val selection = opened?.selection
+    val selects by remember(selection) { derivedStateOf { selection?.current != null } }
+    // What is selected and then the strip go before the way back through the document. While the screen comes or goes, Back is about the screens
+    BackHandler(enabled = (selects || strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) {
+        when {
+            selects -> selection?.clear()
+            strip.isOpen -> opened?.closeBeside()
+            else -> ways.back()
+        }
+    }
     val topRoom = room.calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
@@ -250,9 +263,37 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
                                     }
                                 },
+                                onPicture = { ways.say(R.string.msg_page_is_picture) },
                             )
                             PageStates(document, onShow = { error = it })
                         }
+                        val settled = transition.currentState == EnterExitState.Visible && !leaving
+                        fun passOn(to: suspend (String) -> Unit) = scope.launch {
+                            val text = document.selection.text() ?: return@launch
+                            try {
+                                to(text)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // An app that has gone or can't be started, or a page with more text than the system passes on
+                                ways.say(R.string.error_text_not_passed)
+                            }
+                        }
+                        SelectionMenu(
+                            document.selection,
+                            shown = settled && selects && !document.selection.isChanging,
+                            SelectionActions(
+                                onCopy = {
+                                    // The system says itself that something was copied
+                                    passOn { text ->
+                                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, text)))
+                                        document.selection.clear()
+                                    }
+                                },
+                                onShare = { passOn { context.shareText(it) } },
+                                onOther = { action -> passOn { context.hand(it, action) } },
+                            ),
+                        )
                         DocumentScroller(document, pages, Modifier.align(Alignment.TopEnd).padding(end = strip.side(strip.end)).between({ bar.now }, bottomRoom))
                     }
                 }

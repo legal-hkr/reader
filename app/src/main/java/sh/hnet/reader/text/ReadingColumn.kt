@@ -15,7 +15,13 @@ object ReadingColumn {
     data class Span(val left: Int, val right: Int)
 
     /** A line, or the part of it that belongs to one column. [cut]: there is more of the line beside it. */
-    private class Piece(val box: Box, val letters: Int, val cut: Boolean)
+    private class Piece(val words: List<Word>, val cut: Boolean) {
+        val box = words.map { it.box }.reduce(Box::union)
+        val letters = words.sumOf { it.letters }
+    }
+
+    /** Text that is read in one go: a column, or a table with its rows whole. */
+    class Block(val words: List<Word>, val isProse: Boolean)
 
     /** @return The column's edges, null when there is no text at this place */
     fun at(words: List<Word>, x: Int, y: Int): Span? {
@@ -27,9 +33,45 @@ object ReadingColumn {
         return span(column)
     }
 
+    /**
+     * All of a page's text in the file's own order, by the columns and tables it consists of. It doesn't depend on any point of the page, so the same two places always have the same text between them.
+     */
+    fun blocks(words: List<Word>): List<Block> {
+        val lines = lines(words)
+        val pieces = cut(lines)
+        val rows = lines.map { whole(it, cut = false) }
+        val taken = HashSet<Word>()
+        val blocks = ArrayList<Block>()
+        for (piece in pieces) {
+            if (piece.words.any { it in taken }) continue
+            val column = grow(pieces, piece)
+            val isProse = column.none { it.cut } || isProse(column)
+            val found = if (isProse) column else grow(rows, rows.first { piece.words.first() in it.words })
+            val own = found.flatMap { it.words }.filter(taken::add)
+            blocks += Block(own.sortedBy { it.from }, isProse)
+        }
+        // What runs up the page's edge
+        words.filter { it !in taken }.groupBy { it.line }.values.mapTo(blocks) { Block(it, isProse = false) }
+        return untangled(blocks)
+    }
+
+    /** Blocks whose words the file mixes are one: the order is always the file's, a page isn't put in another one by guessing (the owner, 26 Dec 2026). */
+    private fun untangled(blocks: List<Block>): List<Block> {
+        val whole = mutableListOf<Block>()
+        for (block in blocks.sortedBy { it.words.first().from }) {
+            var joined = block
+            while (whole.isNotEmpty() && whole.last().words.last().from > joined.words.first().from) {
+                val before = whole.removeAt(whole.lastIndex)
+                joined = Block((before.words + joined.words).sortedBy { it.from }, if (joined.words.size > before.words.size) joined.isProse else before.isProse)
+            }
+            whole += joined
+        }
+        return whole
+    }
+
     private fun span(pieces: List<Piece>) = Span(pieces.minOf { it.box.left }, pieces.maxOf { it.box.right })
 
-    private fun whole(line: List<Word>, cut: Boolean) = Piece(line.map { it.box }.reduce(Box::union), line.sumOf { it.letters }, cut)
+    private fun whole(line: List<Word>, cut: Boolean) = Piece(line, cut)
 
     /** The words by lines, from the page's top down, without what runs up the page's edge (a rotated note is one very high line). */
     private fun lines(words: List<Word>): List<List<Word>> {
@@ -104,6 +146,10 @@ object ReadingColumn {
             .map { it to max(0, max(it.box.top - y, y - it.box.bottom)) }
             .filter { (piece, distance) -> distance <= 1.5 * piece.box.height }
             .minByOrNull { it.second }?.first ?: return null
+        return grow(pieces, seed)
+    }
+
+    private fun grow(pieces: List<Piece>, seed: Piece): List<Piece> {
         // Each piece once: a line of dashes is so flat that it lies under itself
         val column = linkedSetOf(seed)
         var box = seed.box

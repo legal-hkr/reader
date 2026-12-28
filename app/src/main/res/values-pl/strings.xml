@@ -175,4 +175,9 @@
     <!-- The strip of pages beside the page (stage 3b) -->
     <string name="tooltip_pages_beside">Pokaż obok strony</string>
     <string name="content_description_close_previews">Zamknij podgląd stron</string>
+
+    <!-- Selected text (stage 4a) -->
+    <string name="menu_select_page">Zaznacz całą stronę</string>
+    <string name="error_text_not_passed">Nie udało się przekazać tekstu.</string>
+    <string name="msg_page_is_picture">Ta strona jest obrazem. Nie ma na niej tekstu do zaznaczenia.</string>
 </resources>

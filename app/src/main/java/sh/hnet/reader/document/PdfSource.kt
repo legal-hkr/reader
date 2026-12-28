@@ -17,6 +17,7 @@ import androidx.annotation.RequiresExtension
 import kotlin.math.roundToInt
 import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.Selected
+import sh.hnet.reader.text.letterEdges
 import sh.hnet.reader.text.readWords
 
 /** Whether this phone's component takes a password. An Android 14 without the newer one doesn't. */
@@ -48,6 +49,8 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
     protected abstract fun sizeOf(page: P): PageSize
     protected abstract fun render(page: P, bitmap: Bitmap, matrix: Matrix)
     protected abstract fun closeDocument()
+
+    override val givesText: Boolean get() = true
 
     /** The text between two indexes of the page's characters. */
     protected open fun select(page: P, from: Int, until: Int): Selected? = null
@@ -83,6 +86,8 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
 
     // The page is asked for anew every time: between two steps another one may have been drawn
     override fun text(page: Int): Sequence<PageText?> = readWords { from, until -> select(held(page), from, until) }.map { words -> words?.let { PageText(size(page), it) } }
+
+    override fun letters(page: Int, from: Int, count: Int): IntArray? = letterEdges(List(count) { select(held(page), from + it, from + it + 1)?.boxes?.reduceOrNull(Box::union) })
 
     override fun close() {
         release()
@@ -130,6 +135,7 @@ private class OldPdf(private val renderer: PdfRenderer) : PdfSource<PdfRenderer.
     override fun sizeOf(page: PdfRenderer.Page) = PageSize(page.width, page.height)
     override fun render(page: PdfRenderer.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
     override fun closeDocument() = renderer.close()
+    override val givesText: Boolean get() = false
 
     // It opens no file with a password either
     override fun writeWithoutPassword(target: ParcelFileDescriptor) = target.use { throw UnsupportedOperationException("No passwords on this phone") }

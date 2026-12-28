@@ -73,6 +73,7 @@ import sh.hnet.reader.pages.WayBack
 import sh.hnet.reader.pages.Work
 import sh.hnet.reader.pages.linkUnder
 import sh.hnet.reader.text.ReadingColumn
+import sh.hnet.reader.text.Word
 import sh.hnet.reader.ui.components.ErrorDetails
 
 /**
@@ -219,6 +220,12 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     private val texts = object : LinkedHashMap<Int, Deferred<PageText?>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<Int, Deferred<PageText?>>): Boolean = size > 4
     }
+
+    // The page a finger rests on that may be about to select: a tap that comes to its end in the meantime doesn't drop the words
+    private var heldText: Int? = null
+
+    /** The text selected on one of the pages. */
+    val selection = TextSelection(this, scope)
 
     fun place(): Place? = viewport?.let { view -> held?.copy(zoom = view.zoom) ?: view.place() } ?: saved
 
@@ -617,12 +624,39 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     /** No second tap came: words still being read aren't needed. */
     fun dropColumn() {
-        val all = texts.values.iterator()
-        for (text in all) if (!text.isCompleted) {
+        val all = texts.entries.iterator()
+        for ((page, text) in all) if (!text.isCompleted && page != heldText) {
             text.cancel()
             all.remove()
         }
     }
+
+    /** Begins to read the words of a page a finger rests on, until [releaseText]. */
+    fun holdText(page: Int) {
+        heldText = page
+        text(page)
+    }
+
+    /** The finger moves or has gone. The words may still be of use: [dropColumn] drops them. */
+    fun releaseText() {
+        heldText = null
+    }
+
+    /** The words of a page; null when they can't be read, or when the system gives none for any page. */
+    suspend fun words(page: Int): PageText? = if (source.givesText) text(page).await()?.takeIf { it.size.width > 0 && it.size.height > 0 } else null
+
+    /** Where the letters of a word of [page] begin; null when the system can't tell. */
+    suspend fun letters(page: Int, word: Word): IntArray? = try {
+        engine.run { source.letters(page, word.from, word.letters) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // The document may have been closed in the meantime
+        null
+    }
+
+    /** Whether anything on a page is a picture. */
+    suspend fun hasPictures(page: Int): Boolean = guide.pictures(page).isNotEmpty()
 
     /**
      * A double tap: from the width to the column of text under the finger, with [side] pixels at each edge, or closer to the tapped point where there is no text; from any other zoom back to the width (SPEC §6.3.4).
@@ -668,6 +702,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val page = pageAt(view, at) ?: return null
         return linkUnder(links[page].orEmpty(), view.rect(page), at.x.toDouble(), at.y.toDouble(), least.toDouble())?.let { page to it }
     }
+
+    /** The page at a point of the screen; null between two pages. */
+    fun pageAt(at: Offset): Int? = viewport?.let { pageAt(it, at) }
 
     private fun pageAt(view: Viewport, at: Offset): Int? = view.visiblePages().firstOrNull { page -> view.rect(page).let { at.y >= it.top && at.y < it.bottom } }
 
@@ -746,9 +783,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         return null
     }
 
-    /** The paper a link's words are printed on, as it is shown: the color most of its box and of a narrow strip around it has; blank paper where the page isn't drawn yet. */
+    /** The paper some words are printed on, as it is shown: the color most of its box and of a narrow strip around it has; blank paper where the page isn't drawn yet. */
     fun paperOf(page: Int, box: PageBox, shown: PageColors): PixelColor {
-        val image = viewport?.let { picture(Piece.Soft(page, RenderPlan.softWidth(it.frame))) }?.image?.asAndroidBitmap() ?: return shown.paper
+        val image = soft(page)?.let(::picture)?.image?.asAndroidBitmap() ?: return shown.paper
         val strip = (box.bottom - box.top) / 4
         val colors = (0 until PAPER_ROWS).flatMap { row ->
             val y = ((box.top - strip + (box.bottom - box.top + 2 * strip) * (row + 0.5) / PAPER_ROWS) * image.height).toInt().coerceIn(0, image.height - 1)
