@@ -20,6 +20,14 @@ class WayBackTest {
     }
 
     @Test
+    fun theZoomGoesWithTheWidthOfThePages() {
+        way.dropZoom()
+        way.left(step(3), landing = 40)
+        way.dropZoom()
+        assertEquals(Place(3, 0.3, 0.0, 1.0), way.last?.place)
+    }
+
+    @Test
     fun isForgottenWhenTheReaderGoesOn() {
         way.left(step(3), landing = 40)
         way.readAt(42)

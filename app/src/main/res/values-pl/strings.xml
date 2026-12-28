@@ -212,4 +212,10 @@
     <string name="desc_reading_single">Widok jednej strony</string>
     <string name="label_volume_keys">Przyciski głośności zmieniają strony</string>
     <string name="desc_volume_keys">W widoku ciągłym przewijają o jeden ekran.</string>
+
+    <!-- Cropped margins (stage 5c) -->
+    <string name="label_cut_margins">Przytnij marginesy</string>
+    <string name="desc_cut_margins">Tekst większy o %1$d%%</string>
+    <string name="desc_no_margins">Ten dokument nie ma marginesów do przycięcia</string>
+    <string name="desc_checking_margins">Sprawdzanie marginesów…</string>
 </resources>

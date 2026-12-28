@@ -56,6 +56,7 @@ import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
 import sh.hnet.reader.pages.Jump
+import sh.hnet.reader.pages.Margins
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageEngine
 import sh.hnet.reader.pages.PageLayout
@@ -64,6 +65,7 @@ import sh.hnet.reader.pages.PageLook
 import sh.hnet.reader.pages.Picture
 import sh.hnet.reader.pages.PictureKey
 import sh.hnet.reader.pages.Piece
+import sh.hnet.reader.pages.Pixels
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Spot
@@ -72,6 +74,7 @@ import sh.hnet.reader.pages.Viewport
 import sh.hnet.reader.pages.WayBack
 import sh.hnet.reader.pages.Work
 import sh.hnet.reader.pages.linkUnder
+import sh.hnet.reader.pages.printOn
 import sh.hnet.reader.text.ReadingColumn
 import sh.hnet.reader.text.Word
 import sh.hnet.reader.ui.components.ErrorDetails
@@ -83,12 +86,13 @@ import sh.hnet.reader.ui.components.ErrorDetails
  * @param guide What leads around the document; closed with it
  * @param scope The view model's, on the main thread
  * @param dark Whether its pages are dark from the first one on
+ * @param margins How its pages are cropped from the first one on; null when they are shown whole
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, private val opened: Long) : PageEngine.Client {
+class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
-    private var layout = PageLayout.of(pageCount, ratio(firstSize))
+    private var layout = PageLayout.of(pageCount, ratio(firstSize)).cropped(margins, emptyMap())
 
     /** Null until the view has a size. */
     var viewport by mutableStateOf<Viewport?>(null)
@@ -137,6 +141,24 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     /** How wide the pictures were in which [looks] were found: a small preview hides small photos. */
     private val looksFrom = HashMap<Int, Int>()
+
+    /** How the pages are cropped; null when they are shown whole (LOGIKA §5h, M). */
+    var margins by mutableStateOf(margins)
+        private set
+
+    /** What [margins] will be as soon as the pages on the screen have been looked at. */
+    private var wantsMargins by mutableStateOf(margins)
+
+    /** How the pages could be cropped; null until enough of them have been looked at. */
+    var foundMargins by mutableStateOf<Margins?>(null)
+        private set
+    private var finding: Job? = null
+
+    /** Where there is anything on a page, null for a blank one: only of pages looked at for cropping. */
+    private val prints = mutableStateMapOf<Int, PageBox?>()
+
+    /** How wide the pictures were in which [prints] were found: a small one may hide something. */
+    private val printsFrom = HashMap<Int, Int>()
 
     // By the grid that shows them: while the strip takes over from the sheet there are two for a moment
     private val grids = LinkedHashMap<Any, Thumbnails>()
@@ -265,6 +287,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         }
         // Asked anew after each page: one whose picture went away in the meantime comes again
         launch { while (true) lookAt(snapshotFlow { pageToLookAt() }.filterNotNull().first()) }
+        launch { while (true) check(snapshotFlow { pageToCheck() }.filterNotNull().first()) }
     }
 
     init {
@@ -358,6 +381,88 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         looksFrom[page] = soft.width
     }
 
+    // Cropped margins
+
+    /** Crops the pages, or shows them whole again: the same line stays at the top, at the zoom of 1. Those on the screen are looked at before, so that none is blank in between. */
+    fun crop(value: Margins?) {
+        if (wantsMargins == value) return
+        wantsMargins = value
+        scope.launch {
+            if (value != null) withTimeoutOrNull(PAGES_WAIT_MILLIS) { snapshotFlow { pageToCheck(onlyVisible = true) }.first { it == null } }
+            if (wantsMargins != value || margins == value) return@launch
+            margins = value
+            finishZoom()
+            endJump()
+            stopMoving()
+            zooms.clear()
+            before = before?.copy(zoom = 1.0)
+            wayBack.dropZoom()
+            val view = viewport
+            val place = held ?: view?.place()?.let { if (view.isStart(it)) Place.START else it }
+            layout = layout.cropped(value, prints)
+            if (view == null || place == null) return@launch
+            held = place
+            show(Viewport.at(layout, view.frame, place.copy(zoom = 1.0)))
+        }
+    }
+
+    /** The next page drawn but not looked at: those on the screen first, or those a jump goes to. */
+    private fun pageToCheck(onlyVisible: Boolean = false): Int? {
+        drawn
+        target
+        if (wantsMargins == null) return null
+        val visible = shownLast?.visiblePages() ?: return null
+        val others = if (onlyVisible) emptyList() else listOf(visible.last + 1, visible.first - 1)
+        return (visible + others).firstOrNull { (it !in prints || (printsFrom[it] ?: Int.MAX_VALUE) * 3L / 2 < softWidth) && picture(Piece.Soft(it, softWidth)) != null }
+    }
+
+    /** Nothing on a page is ever cut: it isn't shown before this (M4). */
+    private suspend fun check(page: Int) {
+        val image = picture(Piece.Soft(page, softWidth))?.image?.asAndroidBitmap() ?: return
+        learn(page, withContext(Dispatchers.Default) { printOn(image.pixels()) }, image.width)
+    }
+
+    private fun learn(page: Int, print: PageBox?, width: Int) {
+        if (width < (printsFrom[page] ?: 0)) return
+        printsFrom[page] = width
+        prints[page] = print
+        if (margins != null) layOut(layout.cropped(margins, prints))
+    }
+
+    /** How much larger the text gets with [margins] in the view of now, in percent. */
+    fun gain(margins: Margins): Int = viewport?.gain(margins) ?: margins.gain
+
+    /** Looks at pages from all of the document for [foundMargins], in turns with the drawing (M2). */
+    fun findMargins() {
+        if (finding != null) return
+        finding = scope.launch {
+            val width = snapshotFlow { softWidth }.first { it > 0 }
+            val samples = Margins.pagesToLookAt(pageCount).mapNotNull { sample(it, width) }
+            foundMargins = withContext(Dispatchers.Default) { Margins.of(samples) }
+        }
+    }
+
+    private suspend fun sample(page: Int, width: Int): Margins.Sample? = try {
+        val (ratio, pixels) = engine.runInSteps(sequence<Pair<Double, Pixels>?> {
+            val soft = Piece.Soft(page, width)
+            val ratio = ratio(source.size(page))
+            val pixels = try {
+                (picture(soft)?.image?.asAndroidBitmap() ?: picture(soft, ratio)).pixels()
+            } catch (e: OutOfMemoryError) {
+                throw IllegalStateException(e)
+            }
+            yield(ratio to pixels)
+        })
+        val print = withContext(Dispatchers.Default) { printOn(pixels) }
+        learn(page, print, width)
+        Margins.Sample(page, ratio, print)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // A page that can't be drawn has no say in it
+        null
+    }
+
     /** The section a page is in, by the entry of the contents read at the reading line when the page has just been opened; null without one. */
     fun sectionOf(page: Int): String? = contents?.run { at(Spot(page, READING_LINE))?.let { entries[it].title }?.takeIf { it.isNotBlank() } }
 
@@ -430,12 +535,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val old = viewport ?: before
         this.frame = frame
         // A jump is made in the old frame: in the new one it is over
-        target?.let { (place, spot) ->
-            leaving?.invoke()
-            stopMoving()
-            held = place
-            asked = spot
-        }
+        endJump()
         // The bar comes back over the document's end: that stays clear of the toolbar
         val place = if (old.frame.isAlone != frame.isAlone) otherView(old, frame) else held ?: if (rest.top > old.frame.top && !old.frame.isTurned(rest)) old.placeUnder(rest) else old.place()
         held = place
@@ -444,12 +544,21 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         show(old.into(layout, frame, place.copy(zoom = zoom)))
     }
 
+    /** The jump under way, if there is one, is where it was going. */
+    private fun endJump() {
+        val (place, spot) = target ?: return
+        leaving?.invoke()
+        stopMoving()
+        held = place
+        asked = spot
+    }
+
     /** Whether [other] is that of a phone turned, of another window or of the other view, not only with another room for the bar or the strip. */
     private fun Frame.isTurned(other: Frame): Boolean = sideways != other.sideways || height != other.height || isAlone != other.isAlone
 
     private val Frame.isAlone: Boolean get() = leaf != null
 
-    private fun alone(place: Place, page: Int): Place = if (place.page == page) place else place.copy(page = page, down = 0.0)
+    private fun alone(place: Place, page: Int): Place = if (place.page == page) place else place.copy(page = page, down = 0.0, across = layout.across(page, layout.shownAcross(place.page, place.across)))
 
     /** The place to keep when the pages are shown the other way: the same page, and the same line of it where it can be seen (LOGIKA §5h, J5). */
     private fun otherView(old: Viewport, frame: Frame): Place {
@@ -461,7 +570,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             before = place
             return alone(place, page)
         }
-        return before.also { before = null } ?: if (place.down > 0) place else Viewport.at(layout, frame, place).topOf(page)
+        return before.also { before = null } ?: if (!old.isTop(place)) place else Viewport.at(layout, frame, place).topOf(page)
     }
 
     /** Moves the page with the finger by [delta]; returns how much of it the page took. */
@@ -595,7 +704,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val place = when {
             view.frame.isAlone -> alone(step.place, step.page)
             // The top of a page that was shown alone
-            step.place.down == 0.0 -> view.topOf(step.place.page).copy(across = step.place.across, zoom = step.place.zoom)
+            view.isTop(step.place) -> view.topOf(step.place)
             else -> step.place
         }
         return if (view.frame.sideways == step.sideways) place else place.copy(zoom = view.zoom)
@@ -652,7 +761,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         drawn
         viewport
         val end = way.end(layout)
-        return end.visiblePages().all { it in failures || end.layout.isKnown(it) && hasPicture(it) }
+        return end.visiblePages().all { it in failures || end.layout.isKnown(it) && end.layout.isChecked(it) && hasPicture(it) }
     }
 
     /** At [place] until the reader moves: pages above it turning out to be higher or lower don't take it away from there. */
@@ -709,7 +818,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         get() {
             drawn
             val view = viewport ?: return false
-            return view.visiblePages().all { view.layout.isKnown(it) } && RenderPlan.tiles(view, extra = 0).all { it in skipped || picture(it) != null }
+            return view.visiblePages().all { view.layout.isKnown(it) && view.layout.isChecked(it) } && RenderPlan.tiles(view, extra = 0).all { it in skipped || picture(it) != null }
         }
 
     val canMoveSideways: Boolean get() = viewport?.isWiderThanRoom == true
@@ -813,9 +922,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val wider = now.width.toDouble() / then.width
         val x = now.left + (at.x - then.left) * wider
         val y = now.top + (at.y - then.top) * wider
-        val zoom = column?.let { start.zoomForColumn(it.start, it.endInclusive, side.toDouble()) }
+        val zoom = column?.let { start.zoomForColumn(page, it.start, it.endInclusive, side.toDouble()) }
         if (zoom == null) zoomTo(DOUBLE_TAP_ZOOM, x, x, y, spec)
-        else zoomTo(zoom, start.acrossOnScreen((column.start + column.endInclusive) / 2), start.frame.width / 2.0, y, spec)
+        else zoomTo(zoom, start.acrossOnScreen(page, (column.start + column.endInclusive) / 2), start.frame.width / 2.0, y, spec)
     }
 
     private fun isAtWidth(view: Viewport): Boolean = abs(view.zoom - 1) < 0.01
@@ -892,6 +1001,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     fun close() {
         // It would hold the document in memory for as long as the screen lives
         reading.cancel()
+        finding?.cancel()
         search.close()
         guide.close()
         engine.remove(this)
@@ -914,8 +1024,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         drawn
         val view = viewport ?: return null
         for (page in view.visiblePages()) {
+            val paper = view.window(page)
+            if (x < paper.left || x >= paper.right || y < paper.top || y >= paper.bottom) continue
             val rect = view.rect(page)
-            if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue
             if (page in failures) return null
             val image = picture(Piece.Soft(page, RenderPlan.softWidth(view.frame)))?.image?.asAndroidBitmap() ?: return colors.paper
             val across = (x - rect.left) / rect.width
@@ -947,6 +1058,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** The best small picture of a page there is: the one [width] pixels wide, else any other of the whole page. */
     fun thumbnail(page: Int, width: Int): Picture? =
         picture(Piece.Soft(page, width)) ?: engine.pictures.keys { it.document == id && it.piece.page == page && it.piece is Piece.Soft }.firstNotNullOfOrNull { engine.pictures[it] }
+
+    /** Whether the page is drawn at all: with cropped margins not before it was looked at. */
+    fun isShown(page: Int): Boolean = hasPicture(page) && viewport?.layout?.isChecked(page) != false
 
     fun hasPicture(page: Int): Boolean = engine.pictures.keys { it.document == id && it.piece.page == page }.isNotEmpty()
 
@@ -989,10 +1103,15 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val told = HashMap(sizes)
         sizes.clear()
         scope.launch {
-            layout = layout.with(told)
-            val view = viewport ?: return@launch
-            show(held?.let { Viewport.at(layout, view.frame, it.copy(zoom = view.zoom)) } ?: view)
+            layOut(layout.with(told))
         }
+    }
+
+    /** More is known of the pages: what is on the screen stays there. */
+    private fun layOut(next: PageLayout) {
+        layout = next
+        val view = viewport ?: return
+        show(held?.let { Viewport.at(layout, view.frame, it.copy(zoom = view.zoom)) } ?: view)
     }
 
     private fun draw(piece: Piece, ratio: Double) {

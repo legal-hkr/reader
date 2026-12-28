@@ -45,6 +45,7 @@ import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.document.Paper
 import sh.hnet.reader.document.openPdf
 import sh.hnet.reader.document.opensProtectedFiles
+import sh.hnet.reader.pages.Margins
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.structure.DocumentInfo
 
@@ -119,6 +120,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     private var allDark by mutableStateOf(app.darkPages.value)
     private var ownSingle by mutableStateOf(handle.get<Boolean>(SINGLE) ?: listed?.single)
     private var allSingle by mutableStateOf(app.singlePage.value)
+
+    /** How the pages of this document are cropped; null when they are shown whole, as every document at first (LOGIKA §5h, M1). */
+    var margins by mutableStateOf((if (MARGINS in handle) handle.get<String>(MARGINS) else listed?.margins)?.let(Margins::read))
+        private set
 
     // Of a document that isn't in the history, what was chosen is known only by its fingerprint
     private var isChoiceKnown by mutableStateOf(DARK in handle && SINGLE in handle || listed != null)
@@ -199,11 +204,21 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         keepChoice()
     }
 
+    /** Crops the margins as they were found, or shows whole pages again. */
+    fun chooseMargins(on: Boolean) {
+        val document = (state as? ReadingState.Ready)?.document ?: return
+        margins = if (on) document.foundMargins?.takeIf { it.isAny } ?: return else null
+        handle[MARGINS] = margins?.write().orEmpty()
+        document.crop(margins)
+        keepChoice()
+    }
+
     private fun keepChoice() {
         val fingerprint = fingerprint ?: return
         val dark = ownDark
         val single = ownSingle
-        app.appScope.launch { app.history.choose(fingerprint, dark, single) }
+        val margins = margins?.write()
+        app.appScope.launch { app.history.choose(fingerprint, dark, single, margins) }
     }
 
     private fun showDark() {
@@ -265,9 +280,11 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         fileName = facts.name
         ownDark = null
         ownSingle = null
+        margins = null
         isChoiceKnown = false
         handle.remove<Boolean>(DARK)
         handle.remove<Boolean>(SINGLE)
+        handle.remove<String>(MARGINS)
         hold(file, another)
         show(null, began)
     }
@@ -331,6 +348,8 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         // Chosen before the process ended: with the history off it is written nowhere else
         if (DARK !in handle) ownDark = known?.dark
         if (SINGLE !in handle) ownSingle = known?.single
+        // Those of a file that has changed since don't fit it
+        if (MARGINS !in handle) margins = known?.takeIf { it.fingerprint == fingerprint }?.margins?.let(Margins::read)
         isChoiceKnown = true
         app.darkPages.filterNotNull().first().let { allDark = it }
         app.singlePage.filterNotNull().first().let { allSingle = it }
@@ -357,7 +376,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                         throw e
                     }
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, began)
+                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, margins, began)
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
@@ -394,7 +413,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         val fingerprint = fingerprint ?: return
         kept = null
         val address = uri.toString()
-        val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount, ownDark, ownSingle)
+        val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount, ownDark, ownSingle, margins?.write())
         val (place, current) = placeOf(document) ?: (Place.START to 0)
         app.appScope.launch { app.history.opened(opened, place, current) }
     }
@@ -533,6 +552,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         private const val BARS = "bars"
         private const val DARK = "dark"
         private const val SINGLE = "single"
+        private const val MARGINS = "margins"
         private const val PLACE = "place"
         private const val PAGE = "page"
         private const val CURRENT = "current"

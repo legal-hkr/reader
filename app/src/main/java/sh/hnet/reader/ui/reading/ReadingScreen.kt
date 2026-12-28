@@ -171,7 +171,7 @@ private val TOOLBAR_GAP = 12.dp
 private val TITLE_INSET = 8.dp
 
 /** Height by width of A4. */
-private const val PAPER_RATIO = 1.4142f
+internal const val PAPER_RATIO = 1.4142f
 
 /** How long the system's bars may still show after another window has gone. */
 private const val BARS_SETTLE_MILLIS = 500L
@@ -276,7 +276,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val pageTop = if (model.single == true) paperTop(side, topRoom, bottomRoom) else topRoom
 
     Box(Modifier.fillMaxSize().awakeWhileRead(ready && screenOn, screenOnMinutes.minutes, touches)) {
-        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, pages, side, pageTop, Modifier.fillMaxSize()) {
+        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, pages, side, pageTop, model.margins, Modifier.fillMaxSize()) {
             when (val state = model.state) {
                 is ReadingState.Opening -> PageTheme(dark) { Opening(state.progress, pages.paper.takeIf { model.dark != null && model.single != null }, side, pageTop) }
                 is ReadingState.Locked -> PasswordDialog(model.name.orEmpty(), state, onOpen = model::unlock, onDismiss = onClose)
@@ -409,7 +409,12 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     (model.state as? ReadingState.Ready)?.document?.let { document ->
         if (choosingPlace) ContentsSheet(document, pages, model.bookmarks, onJump = ways::jump, onBookmark = model::bookmark, onShow = { error = it }, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
         if (choosingResult && searching) ResultsSheet(document.search, onDismiss = { choosingResult = false })
-        if (choosingView) ViewSheet(model.single == true, if (document.pageCount > 1) model::chooseSingle else null, model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
+        if (choosingView) {
+            LaunchedEffect(document) { document.findMargins() }
+            val margins = model.margins ?: document.foundMargins
+            val gain by remember(document, margins) { derivedStateOf { margins?.takeIf { it.isAny }?.let(document::gain) ?: 0 } }
+            ViewSheet(model.single == true, if (document.pageCount > 1) model::chooseSingle else null, model.dark == true, model::chooseDark, model.margins != null, margins?.isAny, gain, model::chooseMargins, onDismiss = { choosingView = false })
+        }
         if (choosingPage) GoToPageDialog(
             document.currentPage,
             document.pageCount,
@@ -790,7 +795,7 @@ private fun PageStates(document: DocumentState, onShow: (ErrorDetails) -> Unit) 
     val pages by remember(document) {
         derivedStateOf {
             document.drawn
-            document.viewport?.visiblePages()?.filter { it in document.failures || !document.hasPicture(it) }.orEmpty()
+            document.viewport?.visiblePages()?.filter { it in document.failures || !document.isShown(it) }.orEmpty()
         }
     }
     for (page in pages) key(page) {
@@ -819,7 +824,7 @@ private fun PageSurface(document: DocumentState, page: Int) {
     val color = MaterialTheme.colorScheme.surfaceContainer
     Canvas(Modifier.fillMaxSize()) {
         val view = document.viewport ?: return@Canvas
-        val rect = view.rect(page)
+        val rect = view.window(page)
         within(view.slot(page)) { drawRect(color, Offset(rect.left.toFloat(), rect.top.toFloat()), Size(rect.width.toFloat(), rect.height.toFloat())) }
     }
 }

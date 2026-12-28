@@ -204,20 +204,22 @@ class HistoryTest {
     @Test
     fun theLookOfADocumentGoesWithIt() = runBlocking {
         open("a", "1", page = 4)
-        history.choose("a", dark = true, single = false)
+        history.choose("a", dark = true, single = false, margins = "m")
         history.save("a", Place.START, 0)
+        assertEquals("m", history.remembered("a", "1")!!.margins)
         assertEquals(true, history.remembered("a", "1")!!.dark)
         assertEquals(false, history.remembered("a", "1")!!.single)
         // The file was changed; the screen asks first and opens it with what it learned
         assertEquals(true, history.remembered("changed", "1")!!.dark)
-        history.opened(OpenedDocument("changed", "1", "1.pdf", 10, dark = true, single = false), Place.START, 0)
+        history.opened(OpenedDocument("changed", "1", "1.pdf", 10, dark = true, single = false, margins = "m"), Place.START, 0)
         assertEquals(listOf(true to false), dao.all().map { it.dark to it.single })
         val removed = history.remove("changed")
         history.save("changed", Place(3, 0.0, 0.0, 1.0), 3)
         history.undo(removed)
         assertEquals(true, dao.get("changed")!!.dark)
         assertEquals(false, dao.get("changed")!!.single)
-        history.choose("changed", dark = null, single = null)
+        assertEquals("m", dao.get("changed")!!.margins)
+        history.choose("changed", dark = null, single = null, margins = null)
         assertNull(dao.get("changed")!!.dark)
         assertNull(dao.get("changed")!!.single)
     }
@@ -225,16 +227,18 @@ class HistoryTest {
     @Test
     fun aLentFileKeepsOnlyWhatWasChosen() = runBlocking {
         open("a", "mail")
-        history.choose("a", dark = false, single = null)
+        history.choose("a", dark = false, single = null, margins = null)
         history.save("a", Place(2, 0.0, 0.0, 1.0), 2)
         history.save("a", Place.START, 0)
         assertEquals(false, dao.get("a")!!.dark)
-        history.choose("a", dark = null, single = true)
+        history.choose("a", dark = null, single = true, margins = null)
         assertEquals(true, dao.get("a")!!.single)
-        history.choose("a", dark = null, single = null)
+        history.choose("a", dark = null, single = null, margins = "m")
+        assertEquals("m", dao.get("a")!!.margins)
+        history.choose("a", dark = null, single = null, margins = null)
         assertNull(dao.get("a"))
         on = false
-        history.choose("a", dark = true, single = true)
+        history.choose("a", dark = true, single = true, margins = null)
         assertNull(dao.get("a"))
     }
 

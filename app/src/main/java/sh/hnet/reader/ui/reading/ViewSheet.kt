@@ -27,9 +27,9 @@ import sh.hnet.reader.ui.components.SettingsNote
 import sh.hnet.reader.ui.components.SettingsSwitchRow
 import sh.hnet.reader.ui.components.settingsRowColors
 
-/** How the pages of this document look (SPEC §6.2.6). Without a scrim: the page is to be seen as it changes. [onSingle]: null for a document of one page, which has nothing to choose. Cropped margins come in a later stage. */
+/** How the pages of this document look (SPEC §6.2.6). Without a scrim: the page is to be seen as it changes. [onSingle]: null for a document of one page, which has nothing to choose. [cropped]: whether the margins are; [croppable]: whether there are any, null while the pages are still being looked at; [gain]: how much larger the text is with that, in percent. */
 @Composable
-fun ViewSheet(single: Boolean, onSingle: ((Boolean) -> Unit)?, dark: Boolean, onDark: (Boolean) -> Unit, onDismiss: () -> Unit) {
+fun ViewSheet(single: Boolean, onSingle: ((Boolean) -> Unit)?, dark: Boolean, onDark: (Boolean) -> Unit, cropped: Boolean, croppable: Boolean?, gain: Int, onCrop: (Boolean) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -41,6 +41,14 @@ fun ViewSheet(single: Boolean, onSingle: ((Boolean) -> Unit)?, dark: Boolean, on
             if (onSingle != null) ConnectedChoice(viewChoices(), single, onChoose = onSingle)
             SettingsGroup {
                 row { shapes -> SettingsSwitchRow(shapes, R.drawable.ic_dark_mode, stringResource(R.string.label_dark_pages), dark, onDark, supporting = stringResource(R.string.desc_dark_pages), colors = settingsRowColors(MaterialTheme.colorScheme.surfaceContainerHighest)) }
+                row { shapes ->
+                    val result = when (croppable) {
+                        null -> stringResource(R.string.desc_checking_margins)
+                        true -> stringResource(R.string.desc_cut_margins, gain)
+                        false -> stringResource(R.string.desc_no_margins)
+                    }
+                    SettingsSwitchRow(shapes, R.drawable.ic_crop, stringResource(R.string.label_cut_margins), cropped, onCrop, supporting = result, enabled = croppable == true, colors = settingsRowColors(MaterialTheme.colorScheme.surfaceContainerHighest))
+                }
             }
             SettingsNote(stringResource(R.string.desc_view_scope))
         }

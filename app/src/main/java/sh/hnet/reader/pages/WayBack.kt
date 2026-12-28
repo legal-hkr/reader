@@ -36,6 +36,11 @@ class WayBack {
         trying = false
     }
 
+    /** The pages are another width now, so the zoom of the last place means nothing any more. */
+    fun dropZoom() {
+        last = last?.let { it.copy(place = it.place.copy(zoom = 1.0)) }
+    }
+
     /** The reader is back at the last place, or on the way to the beginning. */
     fun forget() {
         last = null

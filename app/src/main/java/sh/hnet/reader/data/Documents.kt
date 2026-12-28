@@ -19,6 +19,7 @@ import sh.hnet.reader.pages.Place
  * @param current The page the reading screen named, which covered most of the screen; [page] is the one under the top bar
  * @param dark Dark pages chosen for this document alone; null when it follows Settings
  * @param single One page at a time (true) or all of them one under another (false), chosen in the same way
+ * @param margins How its pages are cropped, as [sh.hnet.reader.pages.Margins] writes it; null when they are shown whole
  * @param bookmarks The pages with a bookmark: their indexes in order, with commas between them. Nothing else of them is written
  * @param usedAt When it was last read, [openedAt] when it was last opened, which orders the history
  */
@@ -38,6 +39,7 @@ data class DocumentRecord(
     val dark: Boolean? = null,
     @ColumnInfo(defaultValue = "") val bookmarks: String = "",
     val single: Boolean? = null,
+    val margins: String? = null,
 ) {
     val place: Place get() = Place(page, down, across, zoom)
 
@@ -45,7 +47,7 @@ data class DocumentRecord(
     val bookmarked: Set<Int> get() = pagesOf(bookmarks)
 
     /** Neither an entry nor a place other than the beginning, nor a look or a view of its own, nor a bookmark. */
-    val isNothing: Boolean get() = address == null && place == Place.START && dark == null && single == null && bookmarks.isEmpty()
+    val isNothing: Boolean get() = address == null && place == Place.START && dark == null && single == null && margins == null && bookmarks.isEmpty()
 
     fun at(place: Place, current: Int, now: Long) = copy(page = place.page, down = place.down, across = place.across, zoom = place.zoom, current = current, usedAt = now)
 
@@ -106,7 +108,7 @@ interface DocumentDao {
 }
 
 /** What the app remembers of documents. Never backed up by the system. */
-@Database(entities = [DocumentRecord::class], version = 5, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)])
+@Database(entities = [DocumentRecord::class], version = 6, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)])
 abstract class ReaderDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
 }

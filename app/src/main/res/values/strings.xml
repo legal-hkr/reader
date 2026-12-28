@@ -213,4 +213,10 @@
     <string name="desc_reading_single">Single-page view</string>
     <string name="label_volume_keys">Volume keys turn pages</string>
     <string name="desc_volume_keys">In the continuous view, they scroll by one screen.</string>
+
+    <!-- Cropped margins (stage 5c) -->
+    <string name="label_cut_margins">Crop margins</string>
+    <string name="desc_cut_margins">Text larger by %1$d%%</string>
+    <string name="desc_no_margins">This document has no margins to crop</string>
+    <string name="desc_checking_margins">Checking margins…</string>
 </resources>

@@ -55,23 +55,26 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     /** What a finger has done: the [view] it leads to, and how much of its way was used. */
     class Slid(val view: Viewport, val dx: Double, val dy: Double)
 
-    /** The width of a page in pixels; in the one-page view, of the one shown. */
+    /** The width of what is shown of a page in pixels; in the one-page view, of the one shown. */
     private val unit: Double get() = unitOf(one?.page ?: 0)
 
-    /** The width of a [page] at the zoom of 1. Alone and upright it fits whole; one so long that it would be narrower than half of the screen fills the width instead, as on a phone turned on its side. */
+    /** The width of what is shown of a [page] at the zoom of 1. Alone and upright it fits whole; one so long that it would be narrower than half of the screen fills the width instead, as on a phone turned on its side. */
     private fun fit(page: Int): Double {
         val leaf = frame.leaf
         if (leaf == null || frame.sideways) return frame.page.toDouble()
-        val whole = (leaf.bottom - leaf.top) / layout.ratio(page)
+        val whole = (leaf.bottom - leaf.top) / layout.high(page)
         return if (whole < frame.page * NARROWEST) frame.page.toDouble() else min(whole, frame.page.toDouble())
     }
 
     /** Whether the one-page view shows all of a [page] at the zoom of 1. */
-    private fun fitsWhole(page: Int): Boolean = frame.leaf?.let { fit(page) * layout.ratio(page) <= it.bottom - it.top + 0.5 } == true
+    private fun fitsWhole(page: Int): Boolean = frame.leaf?.let { fit(page) * layout.high(page) <= it.bottom - it.top + 0.5 } == true
 
     private fun unitOf(page: Int): Double = min(fit(page) * zoom, MAX_ZOOM * frame.page)
 
-    private fun heightOf(page: Int): Double = layout.ratio(page) * unitOf(page)
+    private fun heightOf(page: Int): Double = layout.high(page) * unitOf(page)
+
+    /** The place at [x] and [y] pixels from the beginning of what is shown of a [page]. */
+    private fun placeOn(page: Int, x: Double, y: Double): Place = Place(page, layout.down(page, y / heightOf(page)), layout.across(page, x / unitOf(page)), zoom)
 
     /** Where a page shown alone begins on the screen: it stands in the middle, or under the top bar when it is too high for that. */
     private fun restTop(page: Int): Double {
@@ -100,7 +103,7 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     /** The place [page] has when the pages are moved to it. */
     fun standing(page: Int): Place = when (page) {
         one?.page -> place()
-        else -> beside(page).let { Place(page, it.y / heightOf(page), it.x / unitOf(page), zoom) }
+        else -> beside(page).let { placeOn(page, it.x, it.y) }
     }
 
     /** The views a swipe to either side leads to, or with [byKeys] a press of a key, the one further on first. A finger in the continuous view leads to none. */
@@ -138,14 +141,26 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         return low
     }
 
-    fun rect(page: Int): PageRect {
-        if (one != null) {
-            val wide = unitOf(page)
-            val stands = if (page == one.page) Beside(page, x, y) else beside(page)
-            return PageRect((offset(page) + frame.start(wide) - stands.x).roundToInt(), (restTop(page) - stands.y).roundToInt(), wide.roundToInt(), heightOf(page).roundToInt().coerceAtLeast(1))
-        }
-        val top = frame.top + pageTop(page) - y
-        return PageRect((margin - x).roundToInt(), top.roundToInt(), unit.roundToInt(), (layout.ratio(page) * unit).roundToInt().coerceAtLeast(1))
+    /** The whole page; with cropped margins only its [window] is seen. */
+    fun rect(page: Int): PageRect = lying(page) { left, top, wide, high ->
+        if (!layout.isCropped(page)) return@lying rounded(left, top, wide, high)
+        val shown = layout.window(page)
+        val width = wide * layout.wide(page)
+        val height = width * layout.ratio(page)
+        rounded(left - shown.left * width, top - shown.top * height, width, height)
+    }
+
+    /** What is shown of a page: its paper on the screen. */
+    fun window(page: Int): PageRect = lying(page, ::rounded)
+
+    private fun rounded(left: Double, top: Double, width: Double, height: Double) = PageRect(left.roundToInt(), top.roundToInt(), width.roundToInt(), height.roundToInt().coerceAtLeast(1))
+
+    /** Where what is shown of a page lies: its left edge, its top, its width and its height. */
+    private inline fun lying(page: Int, use: (Double, Double, Double, Double) -> PageRect): PageRect {
+        if (one == null) return use(margin - x, frame.top + pageTop(page) - y, unit, layout.high(page) * unit)
+        val stands = if (page == one.page) Beside(page, x, y) else beside(page)
+        val wide = unitOf(page)
+        return use(offset(page) + frame.start(wide) - stands.x, restTop(page) - stands.y, wide, heightOf(page))
     }
 
     /** The pages on the screen, and those up to [extra] pixels above and below it. */
@@ -164,14 +179,14 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
 
     /** The page at a point of the screen; null between two pages. In the continuous view also beside the paper. */
     fun pageAt(across: Double, down: Double): Int? = visiblePages().firstOrNull { page ->
-        val rect = rect(page)
+        val rect = window(page)
         down >= rect.top && down < rect.bottom && slot(page)?.contains(across.toFloat()) != false
     }
 
     /** How many pixels of the page's height are on the screen; of its room's width in the one-page view. */
     fun shown(page: Int): Int {
         if (one != null) return (frame.width - abs(offset(page))).roundToInt().coerceAtLeast(0)
-        val rect = rect(page)
+        val rect = window(page)
         return (min(rect.bottom, frame.height) - max(rect.top, 0)).coerceAtLeast(0)
     }
 
@@ -179,7 +194,7 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     private val passed: Double
         get() {
             val page = pageAt(y)
-            return page + ((y - pageTop(page)) / (layout.ratio(page) * unit)).coerceAtMost(1.0)
+            return page + ((y - pageTop(page)) / heightOf(page)).coerceAtMost(1.0)
         }
 
     private val atEnd: Viewport get() = of(layout, frame, zoom, x, contentHeight)
@@ -191,7 +206,19 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     val isAtStart: Boolean get() = (one == null || one.page == 0) && y <= gap
 
     /** The same of a [place] that may not be the one shown. */
-    fun isStart(place: Place): Boolean = place.page <= 0 && place.down * heightOf(0) <= gap
+    fun isStart(place: Place): Boolean = place.page <= 0 && layout.shownDown(0, place.down) * heightOf(0) <= gap
+
+    /** How much larger the text gets with [margins], in percent: less than they say where the height of the screen limits a page shown alone. */
+    fun gain(margins: Margins): Int {
+        val page = currentPage()
+        val cropped = layout.cropped(margins, emptyMap())
+        if (!cropped.isCropped(page)) return margins.gain
+        fun widthIn(layout: PageLayout) = at(layout, frame, Place(page, 0.0, 0.0, 1.0)).rect(page).width
+        return (100.0 * widthIn(cropped) / widthIn(layout.cropped(null, emptyMap()))).roundToInt() - 100
+    }
+
+    /** Whether [place] is at the very beginning of its page. */
+    fun isTop(place: Place): Boolean = layout.shownDown(place.page, place.down) == 0.0
 
     /** The place to keep when the room under the top bar grows to that of [other]: at the end of the document (of the page, when it is alone) its end, else the line at the top. */
     fun placeUnder(other: Frame): Place = if (one != null) {
@@ -204,13 +231,22 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         if (part >= 1) return end
         val to = part.coerceAtLeast(0.0) * end.passed
         val page = to.toInt().coerceAtMost(layout.count - 1)
-        return at(layout, frame, Place(page, to - page, x / unit, zoom))
+        return at(layout, frame, Place(page, layout.down(page, to - page), layout.across(page, x / unit), zoom))
     }
 
     private val atPageEnd: Viewport get() = movedBy(0.0, Double.MAX_VALUE)
 
     /** The place where [page] begins, at this zoom: with the gap before it under the top bar, as it stands between two pages. The first page has none, nor one shown alone. */
-    fun topOf(page: Int): Place = if (page <= 0 || one != null) Place(page.coerceIn(0, layout.count - 1), 0.0, x / unit, zoom) else Place(page - 1, 1.0, x / unit, zoom)
+    fun topOf(page: Int): Place = topOf(page, x / unit)
+
+    /** The top of the page of [place], as far to the side as it is and at its zoom. */
+    fun topOf(place: Place): Place = topOf(place.page, layout.shownAcross(place.page, place.across)).copy(zoom = place.zoom)
+
+    private fun topOf(page: Int, across: Double): Place {
+        val isAfterAnother = page > 0 && one == null
+        val on = if (isAfterAnother) page - 1 else page.coerceIn(0, layout.count - 1)
+        return Place(on, if (isAfterAnother) 1.0 else 0.0, layout.across(on, across), zoom)
+    }
 
     /**
      * The place where [spot] stands under the top bar at this zoom, with the same gap over it as [topOf] leaves over a page. Sideways nothing changes, unless the spot lies outside the screen.
@@ -219,12 +255,11 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         val page = spot.page.coerceIn(0, layout.count - 1)
         val height = heightOf(page)
         val wide = unitOf(page)
-        val under = spot.down.coerceIn(0.0, 1.0) * height - gap
-        val top = topOf(page)
-        val left = top.across * wide
-        val seen = spot.across?.let { it * wide }?.takeIf { wide > frame.room && (it < left || it > left + frame.room) }
-        val across = if (seen != null) (seen - gap).coerceAtLeast(0.0) / wide else top.across
-        return if (under > 0) Place(page, under / height, across, zoom) else top.copy(across = across)
+        val under = layout.shownDown(page, spot.down.coerceIn(0.0, 1.0)) * height - gap
+        val left = x / unit * wide
+        val seen = spot.across?.let { layout.shownAcross(page, it) * wide }?.takeIf { wide > frame.room && (it < left || it > left + frame.room) }
+        val across = if (seen != null) (seen - gap).coerceAtLeast(0.0) / wide else x / unit
+        return if (under > 0) placeOn(page, across * wide, under) else topOf(page, across)
     }
 
     /** The height between the bars: under the top one and over the room of the toolbar and the keyboard. */
@@ -243,36 +278,37 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     /** The place where a [part] of a page stands a third of the way down between the bars, at this zoom. Sideways it comes to the middle, unless it is seen already. */
     fun placeShowing(page: Int, part: PageBox): Place {
         val wide = unitOf(page)
-        val left = part.left * wide
-        val right = part.right * wide
+        val left = layout.shownAcross(page, part.left) * wide
+        val right = layout.shownAcross(page, part.right) * wide
+        val top = layout.shownDown(page, part.top) * heightOf(page)
         val now = x / unit * wide
         val across = when {
             wide <= frame.room || left >= now && right <= now + frame.room -> now
             right - left < frame.room -> (left + right - frame.room) / 2
             else -> left - gap
         }
-        if (one != null) return onPage(layout, frame, zoom, OnePage(page), across, restTop(page) - frame.top + part.top * heightOf(page) - free / 3.0).place()
+        if (one != null) return onPage(layout, frame, zoom, OnePage(page), across, restTop(page) - frame.top + top - free / 3.0).place()
         // Held within the document only once, here: near its end the match stands as high as it can
-        return of(layout, frame, zoom, across, pageTop(page) + part.top * layout.ratio(page) * unit - free / 3.0).place()
+        return of(layout, frame, zoom, across, pageTop(page) + top - free / 3.0).place()
     }
 
     /** The point of the document at a [part] of the height below the top bar. */
     fun spotAt(part: Double): Spot {
-        if (one != null) return Spot(one.page, ((frame.top + part * (frame.height - frame.top) - restTop(one.page) + y) / heightOf(one.page)).coerceIn(0.0, 1.0))
+        if (one != null) return Spot(one.page, layout.down(one.page, ((frame.top + part * (frame.height - frame.top) - restTop(one.page) + y) / heightOf(one.page)).coerceIn(0.0, 1.0)))
         val at = y + part * (frame.height - frame.top)
         val page = pageAt(at)
-        return Spot(page, ((at - pageTop(page)) / (layout.ratio(page) * unit)).coerceIn(0.0, 1.0))
+        return Spot(page, layout.down(page, ((at - pageTop(page)) / heightOf(page)).coerceIn(0.0, 1.0)))
     }
 
     /** In the one-page view how far the page is moved, which is the line under the top bar for a page that reaches up to it. */
     fun place(): Place {
-        if (one != null) return Place(one.page, y / heightOf(one.page), x / unit, zoom)
+        if (one != null) return placeOn(one.page, x, y)
         val page = pageAt(y)
-        return Place(page, (y - pageTop(page)) / (layout.ratio(page) * unit), x / unit, zoom)
+        return placeOn(page, x, y - pageTop(page))
     }
 
     /** From the whole page on the screen, never smaller than a quarter of the width (a till receipt 3 m long), and never above the width (LOGIKA §2.3). */
-    val minZoom: Double get() = currentPage().let { frame.height / (layout.ratio(it) * fit(it)) }.coerceIn(LOWEST_ZOOM, 1.0)
+    val minZoom: Double get() = currentPage().let { frame.height / (layout.high(it) * fit(it)) }.coerceIn(LOWEST_ZOOM, 1.0)
 
     /** Moved by [dx] and [dy] pixels of the document: down and to the end are positive. Never to another page of the one-page view. */
     fun movedBy(dx: Double, dy: Double): Viewport = if (one != null) onPage(layout, frame, zoom, one, x + dx, y + dy) else of(layout, frame, zoom, x + dx, y + dy)
@@ -391,13 +427,13 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
     val isHigherThanRoom: Boolean get() = one == null || lowest(one.page) > 0
 
     /**
-     * The zoom at which a column from [left] to [right] (fractions of the page's width) fills the view with [side] pixels free at each edge (SPEC §6.3.4). Null when it fills it already, nearly.
+     * The zoom at which a column of a [page] from [left] to [right] (fractions of its width) fills the view with [side] pixels free at each edge (SPEC §6.3.4). Null when it fills it already, nearly.
      */
-    fun zoomForColumn(left: Double, right: Double, side: Double): Double? =
-        ((frame.width - 2 * side) / ((right - left).coerceAtLeast(0.001) * fit(currentPage()))).coerceAtMost(COLUMN_MAX_ZOOM).takeIf { it >= COLUMN_MIN_ZOOM }
+    fun zoomForColumn(page: Int, left: Double, right: Double, side: Double): Double? =
+        ((frame.width - 2 * side) / ((right - left).coerceAtLeast(0.001) * layout.wide(page) * fit(page))).coerceAtMost(COLUMN_MAX_ZOOM).takeIf { it >= COLUMN_MIN_ZOOM }
 
-    /** Where a point [across] the pages (a fraction of their width) is on the screen. */
-    fun acrossOnScreen(across: Double): Double = (one?.let { offset(it.page) } ?: 0.0) + margin - x + across * unit
+    /** Where a point [across] a [page] (a fraction of its width) is on the screen. */
+    fun acrossOnScreen(page: Int, across: Double): Double = (one?.let { offset(it.page) } ?: 0.0) + margin - x + layout.shownAcross(page, across) * unit
 
     /** The same place in a layout that knows more pages: nothing on the screen moves (LOGIKA §2.2). */
     fun with(layout: PageLayout): Viewport = into(layout, frame)
@@ -430,12 +466,12 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
             val page = place.page.coerceIn(0, layout.count - 1)
             if (frame.leaf != null) {
                 val free = Viewport(layout, frame, place.zoom.coerceAtLeast(LOWEST_ZOOM), 0.0, 0.0, OnePage(page))
-                return onPage(layout, frame, free.zoom, OnePage(page), place.across * free.unit, place.down * free.heightOf(page))
+                return onPage(layout, frame, free.zoom, OnePage(page), layout.shownAcross(page, place.across) * free.unit, layout.shownDown(page, place.down) * free.heightOf(page))
             }
             val zoom = place.zoom.coerceIn(LOWEST_ZOOM, MAX_ZOOM)
             val unit = frame.page * zoom
-            val y = layout.top(page) * unit + page * frame.gap * zoom + place.down * layout.ratio(page) * unit
-            return of(layout, frame, zoom, place.across * unit, y)
+            val y = layout.top(page) * unit + page * frame.gap * zoom + layout.shownDown(page, place.down) * layout.high(page) * unit
+            return of(layout, frame, zoom, layout.shownAcross(page, place.across) * unit, y)
         }
 
         /** Each page is held within its own limits. */

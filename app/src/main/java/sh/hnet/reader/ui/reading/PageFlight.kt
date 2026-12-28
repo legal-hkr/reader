@@ -30,6 +30,8 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -43,6 +45,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import sh.hnet.reader.document.Preview
+import sh.hnet.reader.pages.Margins
 import sh.hnet.reader.pages.PagePoint
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.ui.components.Flights
@@ -74,9 +77,10 @@ private const val NEAR = 0.25
  * @param content The paper, without a background of its own
  * @param colors Those the pages are shown in, here and in the picture
  * @param side The free room at both edges, [topRoom] the one above the page
+ * @param margins How the pages are cropped, as far as it is known; the picture always shows whole ones
  */
 @Composable
-fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterExitState>, document: DocumentState?, failed: Boolean, colors: PageColors, side: Dp, topRoom: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterExitState>, document: DocumentState?, failed: Boolean, colors: PageColors, side: Dp, topRoom: Dp, margins: Margins?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     val departure = flights?.departure?.takeIf { it.address == address }
     val distance = transition.distance(flies = departure != null && transition.targetState == EnterExitState.Visible)
@@ -108,9 +112,17 @@ fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterE
         cover = null
     }
 
+    // Before the document is open its paper is taken for A4
+    val crop = remember(departure, margins) { margins?.window(departure?.preview.start?.page ?: 0, PAPER_RATIO.toDouble(), null) ?: Margins.WHOLE }
+
     /** Where on the reading screen a [point] of the document lies, and how wide the page is there; without a point, or before the document is open, the place under the top bar. */
     fun anchor(point: PagePoint?, width: Float): Rect = with(density) {
-        val view = document?.viewport ?: return Rect(Offset(side.toPx(), topRoom.toPx()), Size(width - 2 * side.toPx(), 0f))
+        val view = document?.viewport
+        if (view == null) {
+            val whole = (width - 2 * side.toPx()) / (crop.right - crop.left).toFloat()
+            val cut = (crop.top - (point?.down ?: crop.top)).coerceAtLeast(0.0).toFloat()
+            return Rect(Offset(side.toPx() - crop.left.toFloat() * whole, topRoom.toPx() - cut * whole * PAPER_RATIO), Size(whole, 0f))
+        }
         val place = view.place()
         val from = point ?: PagePoint(place.page, place.down)
         val page = view.rect(from.page)
@@ -125,8 +137,8 @@ fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterE
 
     /** The paper on the screen: from the first page's edge to the last one's. */
     fun paper(size: Size): Rect {
-        val view = document?.viewport ?: return with(density) { Rect(side.toPx(), if (departure?.preview.start?.down == 0.0) topRoom.toPx() else 0f, size.width - side.toPx(), size.height) }
-        val pages = view.visiblePages().map { view.rect(it) }
+        val view = document?.viewport ?: return with(density) { Rect(side.toPx(), if (departure?.preview.start?.let { it.down <= crop.top } == true) topRoom.toPx() else 0f, size.width - side.toPx(), size.height) }
+        val pages = view.visiblePages().map { view.window(it) }
         if (pages.isEmpty()) return Rect(Offset.Zero, size)
         return Rect(
             pages.minOf { it.left }.toFloat().coerceAtLeast(0f),
@@ -179,7 +191,10 @@ fun PageFlight(flights: Flights?, address: String, transition: Transition<EnterE
                     val anchor = anchor(picture.start, size.width)
                     val alpha = if (picture.start != null) coverAlpha.value else coverAlpha.value * (1 - distance.value / FIRST_PAGE_UNTIL)
                     val height = anchor.width * picture.image.height / picture.image.width
-                    if (alpha > 0) drawPreview(picture, colors, IntOffset(anchor.left.roundToInt(), anchor.top.roundToInt()), IntSize(anchor.width.roundToInt(), height.roundToInt()), alpha.coerceAtMost(1f))
+                    if (alpha <= 0) return@Canvas
+                    fun DrawScope.draw() = drawPreview(picture, colors, IntOffset(anchor.left.roundToInt(), anchor.top.roundToInt()), IntSize(anchor.width.roundToInt(), height.roundToInt()), alpha.coerceAtMost(1f))
+                    // Once it has landed nothing else keeps it off the cropped margins
+                    if (document?.margins == null || leg(size) != null) draw() else paper(size).let { clipRect(it.left, it.top, it.right, it.bottom) { draw() } }
                 }
             }
         }

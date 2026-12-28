@@ -182,13 +182,13 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
         tick
         val view = state.viewport ?: return@Canvas
         drawPages(state, colors, view, System.nanoTime())
-        for (page in view.visiblePages()) search.on(page)?.let { found -> within(view.slot(page)) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
-        state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
+        for (page in view.visiblePages()) search.on(page)?.let { found -> within(view, page) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
+        state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> within(view, page) { drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) } }
         val on = selection.current?.on?.takeUnless { view.isAside(it.page) } ?: return@Canvas
         val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
         val paper = papers.of(on.page, on.size)
+        within(view, on.page) { drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) } }
         within(view.slot(on.page)) {
-            drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
             for (isEnd in listOf(false, true)) {
                 val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
                 if (handle.box.bottom < 0 || handle.box.top > size.height) continue
@@ -203,6 +203,13 @@ internal fun DrawScope.within(slot: ClosedFloatingPointRange<Float>?, draw: Draw
     if (slot == null) draw() else clipRect(left = slot.start, right = slot.endInclusive) { draw() }
 }
 
+/** Only on what is shown of a page: not on its cropped margins, nor on the page beside it. */
+internal fun DrawScope.within(view: Viewport, page: Int, draw: DrawScope.() -> Unit) = within(view.slot(page)) {
+    if (!view.layout.isCropped(page)) return@within draw()
+    val shown = view.window(page)
+    clipRect(shown.left.toFloat(), shown.top.toFloat(), shown.right.toFloat(), shown.bottom.toFloat()) { draw() }
+}
+
 private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: Viewport, now: Long) {
     val softWidth = RenderPlan.softWidth(view.frame)
     val tiles = RenderPlan.tiles(view, extra = 0).groupBy { it.page }
@@ -210,7 +217,9 @@ private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: 
         // A page that can't be drawn has its own surface instead of paper
         if (page in state.failures) continue
         val rect = view.rect(page)
-        within(view.slot(page)) { drawPaper(colors, state.look(page), IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height)) { drawPage(state, it, page, rect, softWidth, tiles[page].orEmpty(), now) } }
+        // Blank until it is certain that nothing on it is cut
+        val isReady = view.layout.isChecked(page)
+        within(view, page) { drawPaper(colors, state.look(page), IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height)) { if (isReady) drawPage(state, it, page, rect, softWidth, tiles[page].orEmpty(), now) } }
     }
 }
 
@@ -604,7 +613,7 @@ fun OnPage(state: DocumentState, page: Int, modifier: Modifier = Modifier, conte
             val content = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
             layout(constraints.maxWidth, constraints.maxHeight) {
                 val view = state.viewport ?: return@layout
-                val rect = view.rect(page)
+                val rect = view.window(page)
                 val slot = view.slot(page) ?: 0f..constraints.maxWidth.toFloat()
                 val left = max(rect.left, slot.start.roundToInt()).coerceAtLeast(0)
                 val right = min(rect.right, slot.endInclusive.roundToInt()).coerceAtMost(constraints.maxWidth)
@@ -615,7 +624,7 @@ fun OnPage(state: DocumentState, page: Int, modifier: Modifier = Modifier, conte
             }
         }.drawWithContent {
             val view = state.viewport ?: return@drawWithContent
-            val rect = view.rect(page)
+            val rect = view.window(page)
             val slot = view.slot(page) ?: 0f..size.width
             clipRect(max(rect.left.toFloat(), slot.start), rect.top.toFloat(), min(rect.right.toFloat(), slot.endInclusive), rect.bottom.toFloat()) { this@drawWithContent.drawContent() }
         },

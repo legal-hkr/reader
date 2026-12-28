@@ -250,14 +250,15 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
         val view = document.viewport ?: return Offset.Zero
         val on = selected.on
         val rect = view.rect(on.page)
+        val paper = view.window(on.page)
         val top = view.frame.top.toFloat()
         val bottom = view.frame.height.toFloat()
         val high = min(zone, (bottom - top) / 5)
         // The toolbar lies over the end of the view: the text comes up from under it
         val low = min(max(zone, view.frame.bottom.toFloat()), (bottom - top) / 3)
         val down = when {
-            at.y > bottom - low && rect.bottom > bottom - low -> (at.y - bottom + low) / low
-            at.y < top + high && rect.top < top -> (at.y - top - high) / high
+            at.y > bottom - low && paper.bottom > bottom - low -> (at.y - bottom + low) / low
+            at.y < top + high && paper.top < top -> (at.y - top - high) / high
             else -> 0f
         }
         val isEnd = drag?.movesEnd == true

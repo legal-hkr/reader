@@ -193,10 +193,10 @@ class ViewportTest {
     fun aColumnFillsTheWidthAndStaysAtItsHeight() {
         val start = Viewport.at(document, portrait, Place(3, 0.2, 0.0, 1.0))
         // The right one of two columns of an A4 page
-        val zoom = start.zoomForColumn(307 / 595.0, 539 / 595.0, 48.0)!!
-        val fitted = start.zoomedTo(zoom, start.acrossOnScreen((307 + 539) / 2 / 595.0), 1500.0, portrait.width / 2.0, 1500.0)
-        assertEquals(48.0, fitted.acrossOnScreen(307 / 595.0), 0.5)
-        assertEquals(portrait.width - 48.0, fitted.acrossOnScreen(539 / 595.0), 0.5)
+        val zoom = start.zoomForColumn(3, 307 / 595.0, 539 / 595.0, 48.0)!!
+        val fitted = start.zoomedTo(zoom, start.acrossOnScreen(3, (307 + 539) / 2 / 595.0), 1500.0, portrait.width / 2.0, 1500.0)
+        assertEquals(48.0, fitted.acrossOnScreen(3, 307 / 595.0), 0.5)
+        assertEquals(portrait.width - 48.0, fitted.acrossOnScreen(3, 539 / 595.0), 0.5)
         val page = start.visiblePages().first { start.rect(it).let { rect -> 1500 in rect.top until rect.bottom } }
         fun down(view: Viewport) = (1500.0 - view.rect(page).top) / view.rect(page).height
         assertEquals(down(start), down(fitted), 0.001)
@@ -205,11 +205,11 @@ class ViewportTest {
     @Test
     fun oneColumnLosesItsMarginsAndNoMore() {
         val start = Viewport.at(document, portrait, Place.START)
-        val zoom = start.zoomForColumn(56 / 595.0, 539 / 595.0, 48.0)!!
+        val zoom = start.zoomForColumn(0, 56 / 595.0, 539 / 595.0, 48.0)!!
         assertEquals(1.14, zoom, 0.01)
         // Text that fills the page already, and a page number alone
-        assertEquals(null, start.zoomForColumn(0.02, 0.98, 48.0))
-        assertEquals(4.0, start.zoomForColumn(0.5, 0.51, 48.0)!!, 0.0)
+        assertEquals(null, start.zoomForColumn(0, 0.02, 0.98, 48.0))
+        assertEquals(4.0, start.zoomForColumn(0, 0.5, 0.51, 48.0)!!, 0.0)
     }
 
     @Test
@@ -249,7 +249,7 @@ class ViewportTest {
         // The point under the fingers stays there when a page grows out of the room
         val pinched = start.zoomedTo(1.2, 1400.0, 640.0)
         val across = (1400.0 - start.rect(page).left) / start.rect(page).width
-        assertEquals(1400.0, pinched.acrossOnScreen(across), 0.5)
+        assertEquals(1400.0, pinched.acrossOnScreen(3, across), 0.5)
     }
 
     @Test

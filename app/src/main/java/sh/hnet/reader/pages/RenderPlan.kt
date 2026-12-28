@@ -94,10 +94,12 @@ object RenderPlan {
         for (page in view.visiblePages(extra)) {
             if (!view.layout.isKnown(page)) continue
             val rect = view.rect(page)
-            val left = max(0, -rect.left)
-            val right = min(rect.width, view.frame.width - rect.left)
-            val top = max(0, -extra - rect.top)
-            val bottom = min(rect.height, view.frame.height + extra - rect.top)
+            // Nothing of the cropped margins
+            val shown = view.window(page)
+            val left = max(max(0, -rect.left), shown.left - rect.left)
+            val right = min(min(rect.width, view.frame.width - rect.left), shown.right - rect.left)
+            val top = max(max(0, -extra - rect.top), shown.top - rect.top)
+            val bottom = min(min(rect.height, view.frame.height + extra - rect.top), shown.bottom - rect.top)
             if (left >= right || top >= bottom) continue
             for (row in top / TILE..(bottom - 1) / TILE) for (column in left / TILE..(right - 1) / TILE) {
                 val dx = rect.left + (column + 0.5) * TILE - centerX
