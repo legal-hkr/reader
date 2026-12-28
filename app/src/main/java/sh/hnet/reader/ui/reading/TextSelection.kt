@@ -176,6 +176,13 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
         on.text.whole?.let { change(SelectedText(on, it)) }
     }
 
+    /** The page it is on, and the index of its first letter there, as the system counts them; 0 when it isn't known. */
+    val beginning: Pair<Int, Int>?
+        get() = current?.let { selected ->
+            val item = selected.on.text.items[selected.on.text.itemAt(selected.passage.start)]
+            selected.on.page to if (item.word.from == NOWHERE) 0 else item.word.from + selected.passage.start - item.start
+        }
+
     /** As it goes to other apps: with whole paragraphs. */
     suspend fun text(): String? = current?.let { withContext(Dispatchers.Default) { it.on.text.copied(it.passage) } }
 

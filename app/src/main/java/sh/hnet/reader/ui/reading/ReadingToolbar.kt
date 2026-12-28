@@ -28,7 +28,7 @@ class MoreActions(val onSaveCopy: () -> Unit, val onShare: () -> Unit, val onOpe
 
 /** The document's tools at the bottom of the reading screen (SPEC §5.2): only those that already work. [onContents]: null for a document of one page; [onView] opens the choice of how pages look. */
 @Composable
-fun ReadingToolbar(actions: MoreActions, onContents: (() -> Unit)?, onView: () -> Unit, modifier: Modifier = Modifier) {
+fun ReadingToolbar(actions: MoreActions, onSearch: (() -> Unit)?, onContents: (() -> Unit)?, onView: () -> Unit, modifier: Modifier = Modifier) {
     var more by remember { mutableStateOf(false) }
     HorizontalFloatingToolbar(
         expanded = true,
@@ -36,6 +36,7 @@ fun ReadingToolbar(actions: MoreActions, onContents: (() -> Unit)?, onView: () -
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = modifier,
     ) {
+        if (onSearch != null) TooltipIconButton(R.drawable.ic_search, stringResource(R.string.tooltip_search), onSearch)
         if (onContents != null) TooltipIconButton(R.drawable.ic_toc, stringResource(R.string.tooltip_contents), onContents)
         TooltipIconButton(R.drawable.ic_tune, stringResource(R.string.title_view), onView)
         Box {

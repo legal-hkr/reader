@@ -227,6 +227,12 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** The text selected on one of the pages. */
     val selection = TextSelection(this, scope)
 
+    val search = DocumentSearch(this, source, engine, scope, pageCount)
+
+    /** Grows when the reader goes to another place in the document, not when the search does. */
+    var moves = 0
+        private set
+
     fun place(): Place? = viewport?.let { view -> held?.copy(zoom = view.zoom) ?: view.place() } ?: saved
 
     /** The place to open the document at next time, with its page: the one on the screen, or the one a jump is on its way to. */
@@ -369,9 +375,14 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     fun closeBeside() {
         if (!beside) return
-        // The last try, still waiting for its page to be drawn, belongs to the search
-        leaving?.invoke()
         beside = false
+        endTries()
+    }
+
+    /** The strip, or the search, is closed: the places looked at from it were one jump. */
+    fun endTries() {
+        // The last one, still waiting for its page to be drawn, belongs to them
+        leaving?.invoke()
         wayBack.triesOver(shownLast?.currentPage() ?: aimedPage)
         // Back where the search began: nothing to go back to
         val step = wayBack.last
@@ -432,6 +443,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val old = viewport ?: return Offset.Zero
         val next = old.movedBy(-delta.x.toDouble(), -delta.y.toDouble())
         if (next.x == old.x && next.y == old.y) return Offset.Zero
+        moves++
         leavePlace()
         show(next)
         return Offset((old.x - next.x).toFloat(), (old.y - next.y).toFloat())
@@ -447,11 +459,24 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     suspend fun jumpTo(spot: Spot, spec: AnimationSpec<Float>, tries: Boolean = false, onLeft: () -> Unit = {}) {
         // The strip still takes taps on its way out
         if (tries && !beside) return
+        moves++
         val to = spot.copy(page = spot.page.coerceIn(0, pageCount - 1))
         move(to, spec, to = { it.placeOf(to) }) { left, way ->
             if (way.isAway) {
                 val landing = way.end(layout).currentPage()
                 if (tries) wayBack.tried(left, landing) else wayBack.left(left, landing)
+                onLeft()
+            }
+        }
+    }
+
+    /** Brings a [part] of [page] that the search has found to the screen; one that is seen already leaves the page where it is. All of them are one jump until [endTries]. */
+    suspend fun reveal(page: Int, part: PageBox, spec: AnimationSpec<Float>, onLeft: () -> Unit) {
+        finishZoom()
+        if (!search.isOpen || viewport?.shows(page, part) != false) return
+        move(Spot(page, part.top, part.left), spec, to = { it.placeShowing(page, part) }) { left, way ->
+            if (way.isAway) {
+                wayBack.tried(left, page)
                 onLeft()
             }
         }
@@ -558,6 +583,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         stopMoving()
         finishZoom()
         val old = viewport ?: return
+        moves++
         leavePlace()
         moving = true
         show(old.atProgress(part))
@@ -750,6 +776,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     fun close() {
         // It would hold the document in memory for as long as the screen lives
         reading.cancel()
+        search.close()
         guide.close()
         engine.remove(this)
         engine.post {
@@ -782,6 +809,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         }
         return null
     }
+
+    /** What tells whether [paperOf] would say something else than before: the picture of the page it looks at. */
+    fun paperPicture(page: Int): Any? = soft(page)?.let(::picture)
 
     /** The paper some words are printed on, as it is shown: the color most of its box and of a narrow strip around it has; blank paper where the page isn't drawn yet. */
     fun paperOf(page: Int, box: PageBox, shown: PageColors): PixelColor {
@@ -826,8 +856,11 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val visible = now.viewport.visiblePages()
         val small = now.thumbnails?.pages(pageCount).orEmpty()
         if (sizes.isNotEmpty() && (sizes.size >= SIZES_AT_ONCE || measured.size == pageCount || sizes.keys.any { it in visible.first - 1..visible.last + 1 } || small.any { it in sizes })) tellSizes()
-        val work = RenderPlan.next(now, has = { it in skipped || PictureKey(id, it) in engine.pictures }, measured = { it in measured }, tileLimit = engine.tileLimit) ?: return null
+        val work = RenderPlan.next(now, has = { it in skipped || PictureKey(id, it) in engine.pictures }, measured = { it in measured }, tileLimit = engine.tileLimit)
+        // The sizes of pages far away can wait for the search, nothing else does
+        if (work == null || work is Work.Measure && work.page !in visible.first - 1..visible.last + 1 && work.page !in small) search.next()?.let { return it }
         return when (work) {
+            null -> null
             is Work.Measure -> Runnable { measure(work.page) }
             is Work.Draw -> Runnable { draw(work.piece, now.viewport.layout.ratio(work.piece.page)) }
         }

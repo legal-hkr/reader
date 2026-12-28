@@ -86,8 +86,8 @@ enum class ContentsPart(val title: Int) {
 }
 
 /** The least of the document that stays in sight over the sheet. */
-private val OVER_SHEET = 56.dp
-private val OVER_SHEET_LANDSCAPE = 24.dp
+internal val OVER_SHEET = 56.dp
+internal val OVER_SHEET_LANDSCAPE = 24.dp
 
 /**
  * The ways to a place in the document (SPEC §6.10): its table of contents and its pages, chosen at the sheet's bottom edge, where the toolbar was. Opened with the contents when the document has them, later with the part used last.

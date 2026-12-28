@@ -181,4 +181,19 @@
     <string name="menu_select_page">Select the whole page</string>
     <string name="error_text_not_passed">Couldn’t pass on the text.</string>
     <string name="msg_page_is_picture">This page is an image. It has no text to select.</string>
+
+    <!-- Search (stage 4b) -->
+    <string name="tooltip_search">Search</string>
+    <string name="hint_search_document">Search the document</string>
+    <string name="content_description_close_search">Close search</string>
+    <string name="content_description_clear_search">Clear</string>
+    <string name="tooltip_previous_match">Previous result</string>
+    <string name="tooltip_next_match">Next result</string>
+    <string name="tooltip_results">List of results</string>
+    <string name="title_results">Results (%1$d)</string>
+    <string name="msg_no_matches">No results</string>
+    <string name="msg_no_matches_pictures">No results. Pages without text: %1$d.</string>
+    <string name="msg_scan_no_search">This document is a scan. It has no text to search.</string>
+    <string name="menu_search_document">Search the document</string>
+    <string name="desc_old_component_text">Searching and selecting text don’t work either.</string>
 </resources>

@@ -3,10 +3,12 @@ package sh.hnet.reader.document
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.PdfRendererPreV
 import android.graphics.pdf.RenderParams
+import android.graphics.pdf.models.PageMatchBounds
 import android.graphics.pdf.models.selection.PageSelection
 import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Build
@@ -16,6 +18,9 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
 import kotlin.math.roundToInt
 import sh.hnet.reader.text.Box
+import sh.hnet.reader.text.Extract
+import sh.hnet.reader.text.Found
+import sh.hnet.reader.text.SearchQuery
 import sh.hnet.reader.text.Selected
 import sh.hnet.reader.text.letterEdges
 import sh.hnet.reader.text.readWords
@@ -55,6 +60,9 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
     /** The text between two indexes of the page's characters. */
     protected open fun select(page: P, from: Int, until: Int): Selected? = null
 
+    /** Where the system finds [text] on the page. */
+    protected open fun search(page: P, text: String): List<Found> = emptyList()
+
     private fun held(index: Int): P {
         page?.takeIf { this.index == index }?.let { return it }
         release()
@@ -89,6 +97,22 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
 
     override fun letters(page: Int, from: Int, count: Int): IntArray? = letterEdges(List(count) { select(held(page), from + it, from + it + 1)?.boxes?.reduceOrNull(Box::union) })
 
+    override fun find(page: Int, query: SearchQuery): PageMatches {
+        val held = held(page)
+        return PageMatches(sizeOf(held), query.find { search(held, it) })
+    }
+
+    override fun hasText(page: Int): Boolean = select(held(page), 0, Int.MAX_VALUE)?.text?.isNotBlank() == true
+
+    override fun extract(page: Int, start: Int, query: SearchQuery): Extract {
+        val held = held(page)
+        val from = (start - Extract.BEFORE).coerceAtLeast(0)
+        val length = query.text.length + Extract.AFTER
+        val before = if (start > 0) select(held, from, start)?.text.orEmpty() else ""
+        val after = select(held, start, start + length)?.text.orEmpty()
+        return Extract.of(before, cutBefore = from > 0, after, cutAfter = after.length >= length, query.text)
+    }
+
     override fun close() {
         release()
         closeDocument()
@@ -109,6 +133,10 @@ private class CurrentPdf(private val renderer: PdfRenderer) : PdfSource<PdfRende
     // Part of Android 15 itself, as above
     @SuppressLint("NewApi")
     override fun select(page: PdfRenderer.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
+
+    // Part of Android 15 itself, as above
+    @SuppressLint("NewApi")
+    override fun search(page: PdfRenderer.Page, text: String): List<Found> = page.searchText(text).map { it.toFound() }
     override fun closeDocument() = renderer.close()
 
     // Part of Android 15 itself, as above
@@ -125,6 +153,7 @@ private class PreVPdf(private val renderer: PdfRendererPreV) : PdfSource<PdfRend
     override fun sizeOf(page: PdfRendererPreV.Page) = PageSize(page.width, page.height)
     override fun render(page: PdfRendererPreV.Page, bitmap: Bitmap, matrix: Matrix) = page.render(bitmap, null, matrix, params)
     override fun select(page: PdfRendererPreV.Page, from: Int, until: Int): Selected? = page.selectContent(SelectionBoundary(from), SelectionBoundary(until))?.toSelected()
+    override fun search(page: PdfRendererPreV.Page, text: String): List<Found> = page.searchText(text).map { it.toFound() }
     override fun closeDocument() = renderer.close()
     override fun writeWithoutPassword(target: ParcelFileDescriptor) = renderer.write(target, true)
 }
@@ -144,8 +173,13 @@ private class OldPdf(private val renderer: PdfRenderer) : PdfSource<PdfRenderer.
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
 private fun PageSelection.toSelected() = Selected(
     selectedTextContents.joinToString("") { it.text },
-    selectedTextContents.flatMap { it.bounds }.map { Box(it.left.roundToInt(), it.top.roundToInt(), it.right.roundToInt(), it.bottom.roundToInt()) },
+    selectedTextContents.flatMap { it.bounds }.map { it.toBox() },
 )
+
+@RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
+private fun PageMatchBounds.toFound() = Found(textStartIndex, bounds.map { it.toBox() })
+
+private fun RectF.toBox() = Box(left.roundToInt(), top.roundToInt(), right.roundToInt(), bottom.roundToInt())
 
 /** What the file holds is drawn as part of the page: annotations of every kind the system knows, and form fields with what is filled in. */
 @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)

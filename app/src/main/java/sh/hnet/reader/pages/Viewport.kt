@@ -121,6 +121,32 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         return if (under > 0) Place(page, under / height, across, zoom) else top.copy(across = across)
     }
 
+    /** The height between the bars: under the top one and over the room of the toolbar and the keyboard. */
+    private val free: Int get() = (frame.height - frame.bottom - frame.top).coerceAtLeast(0)
+
+    /** Whether a [part] of a page is seen whole, clear of the bars. */
+    fun shows(page: Int, part: PageBox): Boolean {
+        val rect = rect(page)
+        val top = rect.top + part.top * rect.height
+        val bottom = rect.top + part.bottom * rect.height
+        val left = rect.left + part.left * rect.width
+        val right = rect.left + part.right * rect.width
+        return top >= frame.top && bottom <= frame.top + free && left >= 0 && right <= frame.width
+    }
+
+    /** The place where a [part] of a page stands a third of the way down between the bars, at this zoom. Sideways it comes to the middle, unless it is seen already. */
+    fun placeShowing(page: Int, part: PageBox): Place {
+        val left = part.left * unit
+        val right = part.right * unit
+        val across = when {
+            !isWiderThanRoom || left >= x && right <= x + frame.room -> x
+            right - left < frame.room -> (left + right - frame.room) / 2
+            else -> left - gap
+        }
+        // Held within the document only once, here: near its end the match stands as high as it can
+        return of(layout, frame, zoom, across, pageTop(page) + part.top * layout.ratio(page) * unit - free / 3.0).place()
+    }
+
     /** The point of the document at a [part] of the height below the top bar. */
     fun spotAt(part: Double): Spot {
         val at = y + part * (frame.height - frame.top)

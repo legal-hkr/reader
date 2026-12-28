@@ -19,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -38,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -66,6 +67,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import sh.hnet.reader.document.PageMatches
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.pages.Frame
 import sh.hnet.reader.pages.PageBox
@@ -77,6 +79,7 @@ import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Taps
 import sh.hnet.reader.pages.Viewport
 import sh.hnet.reader.text.Box as TextBox
+import sh.hnet.reader.text.Found
 
 /** The gap between two pages at the width (SPEC §5.1); it grows with the zoom. */
 internal val PAGE_GAP = 8.dp
@@ -101,11 +104,12 @@ private const val COLUMN_TANGENT = 0.577f
  * @param room The width it has beside the strip of pages, and the room kept free of a page at both edges as long as it isn't zoomed: the camera's. The view itself is laid out in it with [beside]
  * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
  * @param bottomRoom The one under the last page: the same whether the bars show or not
+ * @param keyboard What the keyboard of the search covers, with the toolbar over it, in pixels; read while laying out
  * @param onTap A single tap on the page, [onLink] one on a link
  * @param onPicture A long press on a page that is only a picture, where there is no text to select
  */
 @Composable
-fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, keyboard: Density.() -> Int, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -116,15 +120,8 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
     val selection = state.selection
     // Not with every step of a scroll: they are the page's own
     val selected by remember(selection) { derivedStateOf { selection.current?.boxes() } }
-    // What each line is printed on, as soon as it is on the screen; anew when the page is drawn anew
-    val papers by remember(state, colors) {
-        derivedStateOf(neverEqualPolicy()) {
-            state.drawn
-            state.softWidth
-            selection.current?.on?.let { state.look(it.page) }
-            HashMap<TextBox, Color>()
-        }
-    }
+    val search = state.search
+    val papers = remember(state, colors) { Papers(state, colors) }
     val handles = MaterialTheme.colorScheme.run { listOf(primary, inversePrimary) }
     // Print at the width is small; read closely it needs only what the system's own text fields have
     val lens by remember(state) { derivedStateOf { if ((state.viewport?.zoom ?: 1.0) < CLOSE_ZOOM) LENS else LENS_CLOSE } }
@@ -141,7 +138,7 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
                 val side = room.side(part).roundToPx()
                 val free = width - 2 * side
                 val page = if (tablet) min(free, WIDEST_PAGE.roundToPx()) else free
-                return Frame(width, size.height, top.roundToPx(), bottomRoom.roundToPx(), PAGE_GAP.toPx().toDouble(), side, page, sideways = whole > size.height)
+                return Frame(width, size.height, top.roundToPx(), max(bottomRoom.roundToPx(), keyboard()), PAGE_GAP.toPx().toDouble(), side, page, sideways = whole > size.height)
             }
             val now = frame(part, bar.now)
             // Only the room is watched: the view would be laid out for every step of a scroll too
@@ -178,16 +175,16 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
         tick
         val view = state.viewport ?: return@Canvas
         drawPages(state, colors, view, System.nanoTime())
+        for (page in view.visiblePages()) search.on(page)?.let { found -> drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) }
         state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
         val on = selection.current?.on ?: return@Canvas
         val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
-        fun paper(box: TextBox) = papers.getOrPut(box) { state.paperOf(on.page, box.partOf(on.size), colors) }
-        drawSelected(on, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
+        val paper = papers.of(on.page, on.size)
+        drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
         for (isEnd in listOf(false, true)) {
             val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
             if (handle.box.bottom < 0 || handle.box.top > size.height) continue
-            val paper = paper(if (isEnd) boxes.last() else boxes.first()).luminance()
-            drawHandle(handle, handles[clearest(handles.map { it.luminance() }, listOf(paper))])
+            drawHandle(handle, clearestOn(paper(if (isEnd) boxes.last() else boxes.first()), handles))
         }
     }
 }
@@ -214,15 +211,53 @@ private fun DrawScope.drawMark(link: PageLink, page: PageRect, mark: Mark) {
     }
 }
 
-private fun TextBox.partOf(page: PageSize) = PageBox(left.toDouble() / page.width, top.toDouble() / page.height, right.toDouble() / page.width, bottom.toDouble() / page.height)
+internal fun TextBox.partOf(page: PageSize) = PageBox(left.toDouble() / page.width, top.toDouble() / page.height, right.toDouble() / page.width, bottom.toDouble() / page.height)
+
+private fun clearestOn(paper: Color, colors: List<Color>): Color = colors[clearest(colors.map { it.luminance() }, listOf(paper.luminance()))]
+
+/** What lines of text are printed on, as soon as they are on the screen; looked at anew when their page is drawn anew. */
+private class Papers(private val state: DocumentState, private val colors: PageColors) {
+    private class Page(val picture: Any?, val look: Any?, val size: PageSize) {
+        val papers = HashMap<TextBox, Color>()
+    }
+
+    private val pages = HashMap<Int, Page>()
+
+    /** Of the boxes on a page of [size]. */
+    fun of(page: Int, size: PageSize): (TextBox) -> Color {
+        val picture = state.paperPicture(page)
+        val look = state.look(page)
+        val known = pages[page]?.takeIf { it.picture === picture && it.look === look && it.size == size } ?: Page(picture, look, size).also {
+            if (pages.size >= MOST_PAPERS) pages.clear()
+            pages[page] = it
+        }
+        return { box -> known.papers.getOrPut(box) { state.paperOf(page, box.partOf(size), colors) } }
+    }
+}
+
+/** What the search has found on a page: marked as selected text is, with a ring around the match the reader is at. */
+private fun DrawScope.drawFound(found: PageMatches, current: Found?, page: PageRect, paper: (TextBox) -> Color, marks: List<Color>, rings: List<Color>) {
+    drawMarks(found.size, found.all.flatMap { it.boxes }, page) { markOn(paper(it), marks) }
+    for (box in current?.boxes.orEmpty()) {
+        val area = markArea(box, found.size, page)
+        val line = max(RING_PART * area.height, RING_LEAST.toPx())
+        val ring = area.inflate(line / 2)
+        drawRoundRect(clearestOn(paper(box), rings), ring.topLeft, ring.size, CornerRadius(MARK_ROUND * area.height + line / 2), Stroke(line))
+    }
+}
+
+/** Where the mark over a line of text lies on the screen: a little higher than the line. */
+private fun markArea(box: TextBox, size: PageSize, page: PageRect): Rect {
+    val part = box.partOf(size)
+    val room = TextSelection.MARK_PART * (part.bottom - part.top) * page.height
+    return Rect((page.left + part.left * page.width).toFloat(), (page.top + part.top * page.height - room).toFloat(), (page.left + part.right * page.width).toFloat(), (page.top + part.bottom * page.height + room).toFloat())
+}
 
 /** On the selected text: a rounded box for each line, as AktyPrawne's highlights (the owner, 26 Dec 2026). All lines on the same paper in one shape: where two of them meet the mark is no darker. A page may have both kinds of paper, light and dark, and a mark for one can't be seen on the other. */
-private fun DrawScope.drawSelected(on: SelectablePage, boxes: List<TextBox>, page: PageRect, markOf: (TextBox) -> Mark) {
+private fun DrawScope.drawMarks(pageSize: PageSize, boxes: List<TextBox>, page: PageRect, markOf: (TextBox) -> Mark) {
     val shapes = LinkedHashMap<Mark, Path>()
     for (box in boxes) {
-        val part = box.partOf(on.size)
-        val room = TextSelection.MARK_PART * (part.bottom - part.top) * page.height
-        val area = Rect((page.left + part.left * page.width).toFloat(), (page.top + part.top * page.height - room).toFloat(), (page.left + part.right * page.width).toFloat(), (page.top + part.bottom * page.height + room).toFloat())
+        val area = markArea(box, pageSize, page)
         if (area.bottom > 0 && area.top < size.height) shapes.getOrPut(markOf(box)) { Path() }.addRoundRect(RoundRect(area, CornerRadius(MARK_ROUND * area.height)))
     }
     for ((mark, shape) in shapes) drawPath(shape, mark.color, blendMode = mark.blend)
@@ -476,7 +511,14 @@ private val MARK_ROOM = 2.dp
 private val MARK_CORNER = 4.dp
 
 /** The corners of the selected text are this part of a line's height, so that they grow with the text (the owner, 28 Dec 2026); AktyPrawne's highlights have the same proportion. */
-private const val MARK_ROUND = 0.2f
+internal const val MARK_ROUND = 0.2f
+
+/** The ring around the match the reader is at, as a part of the line's height. */
+private const val RING_PART = 0.1f
+private val RING_LEAST = 1.5.dp
+
+/** So many pages at most are remembered by the papers of their lines. */
+private const val MOST_PAPERS = 16
 private const val MARK_AFTER_MILLIS = 100L
 private const val READ_AFTER_MILLIS = 100L
 

@@ -54,6 +54,6 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
             }
         }
         // The one place that says what is missing on an Android 14 without the newer component
-        if (!opensProtectedFiles) SettingsNote(stringResource(R.string.desc_old_component))
+        if (!opensProtectedFiles) SettingsNote(stringResource(R.string.desc_old_component) + " " + stringResource(R.string.desc_old_component_text))
     }
 }

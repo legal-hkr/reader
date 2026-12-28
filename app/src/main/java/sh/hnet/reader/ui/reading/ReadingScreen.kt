@@ -13,13 +13,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +42,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -45,6 +50,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,6 +108,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -110,6 +117,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -127,6 +135,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sh.hnet.reader.Preferences
@@ -137,7 +146,9 @@ import sh.hnet.reader.document.DOCUMENT_TYPES
 import sh.hnet.reader.document.LinkAddress
 import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.pages.LinkTarget
+import sh.hnet.reader.pages.Match
 import sh.hnet.reader.pages.Spot
+import sh.hnet.reader.text.SearchQuery
 import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.ErrorDetailsDialog
 import sh.hnet.reader.ui.components.Flights
@@ -173,6 +184,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     var choosingPage by rememberSaveable { mutableStateOf(false) }
     var choosingPlace by rememberSaveable { mutableStateOf(false) }
     var choosingView by rememberSaveable { mutableStateOf(false) }
+    var choosingResult by rememberSaveable { mutableStateOf(false) }
     // As the file has it, so that a turn keeps the dialog
     var address by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbars = remember { SnackbarHostState() }
@@ -197,16 +209,26 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val strip = rememberStripRoom(opened, startRoom, room.calculateEndPadding(direction), side)
     val selection = opened?.selection
     val selects by remember(selection) { derivedStateOf { selection?.current != null } }
-    // What is selected and then the strip go before the way back through the document. While the screen comes or goes, Back is about the screens
-    BackHandler(enabled = (selects || strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) {
+    val search = opened?.search
+    val searching = search?.isOpen == true
+    val keyboard = LocalSoftwareKeyboardController.current
+    SearchMoves(search, ways)
+    // Another document has come in place of this one: its search doesn't begin with a list
+    LaunchedEffect(searching) { if (!searching) choosingResult = false }
+    // What is selected, the search and then the strip go before the way back through the document. While the screen comes or goes, Back is about the screens
+    BackHandler(enabled = (selects || searching || strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) {
         when {
             selects -> selection?.clear()
+            searching -> search.close()
             strip.isOpen -> opened?.closeBeside()
             else -> ways.back()
         }
     }
     val topRoom = room.calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
+    val typing = WindowInsets.ime
+    // The end of the document comes up from under the keyboard too
+    val keyboardRoom: Density.() -> Int = { if (searching) typing.getBottom(this).let { if (it > 0) it + TOOLBAR_ROOM.roundToPx() else 0 } else 0 }
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
     val ready = model.state is ReadingState.Ready
     val preferences = (context.applicationContext as ReaderApplication).preferences
@@ -223,7 +245,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         else -> model.dark == true
     }
     val pages = rememberPageColors(dark)
-    val barsShown = model.barsShown || !ready
+    // The search needs them, and leaves them as they were before it
+    val barsShown = model.barsShown || !ready || searching
     // The way of the top bar, for what goes with it
     val bars = animateFloatAsState(if (barsShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "bar")
     val camera = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
@@ -254,8 +277,9 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                     Box(Modifier.fillMaxSize().beside(strip)) {
                         PageTheme(dark) {
                             DocumentView(
-                                document, pages, strip, bar, bottomRoom,
-                                onTap = model::toggleBars,
+                                document, pages, strip, bar, bottomRoom, keyboardRoom,
+                                // While the search is open the bars stay
+                                onTap = { if (searching) keyboard?.hide() else model.toggleBars() },
                                 onLink = { link ->
                                     when (val target = link.target) {
                                         is LinkTarget.Inside -> ways.follow(target.spot)
@@ -291,6 +315,15 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                     }
                                 },
                                 onShare = { passOn { context.shareText(it) } },
+                                onSearch = {
+                                    val beginning = document.selection.beginning
+                                    scope.launch {
+                                        val text = document.selection.text() ?: return@launch
+                                        val (page, letter) = beginning ?: return@launch
+                                        document.selection.clear()
+                                        document.search.open(SearchQuery.shortened(text), page, letter)
+                                    }
+                                },
                                 onOther = { action -> passOn { context.hand(it, action) } },
                             ),
                         )
@@ -302,20 +335,27 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         // They slide with the system's bars, without fading (SPEC §6.14)
         val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
         val stripShows by remember(strip) { derivedStateOf { strip.part() > 0f } }
-        if (opened != null && (strip.isOpen || stripShows)) PageStrip(opened, pages, strip, startRoom, room.calculateTopPadding(), room.calculateBottomPadding(), bar.part, onTry = ways::tryPage, onClose = opened::closeBeside)
+        if (opened != null && (strip.isOpen || stripShows)) PageStrip(opened, pages, strip, startRoom, room.calculateTopPadding(), bottomRoom, bar.part, onTry = ways::tryPage, onClose = opened::closeBeside)
         AnimatedVisibility(visible = barsShown, barsAlpha, enter = slideInVertically(slide) { -it }, exit = slideOutVertically(slide) { -it }) {
-            ReadingTopBar(model.name.orEmpty(), (model.state as? ReadingState.Ready)?.document, insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top), onClose, onChoosePage = { choosingPage = true })
+            val edges = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+            val fadeIn = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec())
+            val fadeOut = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec())
+            AnimatedContent(search.takeIf { searching }, transitionSpec = { fadeIn togetherWith fadeOut }, label = "search") { open ->
+                if (open != null) SearchTopBar(open, edges) else ReadingTopBar(model.name.orEmpty(), opened, edges, onClose, onChoosePage = { choosingPage = true })
+            }
         }
         // In the middle of the screen also when the strip is open, over it if there is no other room (the owner, 26 Dec 2026)
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             val place = Modifier.padding(start = side, end = side, bottom = room.calculateBottomPadding())
+            // Over the keyboard while there is one
+            val overKeyboard = Modifier.windowInsetsPadding(WindowInsets.ime.union(insets).only(WindowInsetsSides.Bottom)).padding(horizontal = side)
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
-            AnimatedVisibility(visible = barsShown && ready && model.copying == null, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+            AnimatedVisibility(visible = barsShown && ready && model.copying == null && !searching, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 val openContents = {
                     opened?.closeBeside()
                     choosingPlace = true
                 }
-                ReadingToolbar(actions, onContents = if ((opened?.pageCount ?: 0) > 1) openContents else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
+                ReadingToolbar(actions, onSearch = if (search?.isPossible == true) ({ search.open() }) else null, onContents = if ((opened?.pageCount ?: 0) > 1) openContents else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 // The last percent stays on the card while it leaves
@@ -323,12 +363,32 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                 model.copying?.let { progress = it }
                 StatusCard(stringResource(R.string.status_saving_copy), progress, onStop = model::stopCopying, place.padding(start = 16.dp, end = 16.dp, bottom = TOOLBAR_GAP).widthIn(max = 480.dp))
             }
-            SnackbarHost(snackbars, place.padding(bottom = SNACKBAR_LIFT)) { data -> Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp)) }
+            if (search != null) {
+                AnimatedVisibility(visible = searching && !search.isScan && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+                    SearchToolbar(
+                        search,
+                        onStep = {
+                            keyboard?.hide()
+                            search.step(it)
+                        },
+                        onList = {
+                            keyboard?.hide()
+                            choosingResult = true
+                        },
+                        overKeyboard.padding(bottom = TOOLBAR_GAP),
+                    )
+                }
+                AnimatedVisibility(visible = searching && search.isScan && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+                    ScanCard(overKeyboard.padding(start = 16.dp, end = 16.dp, bottom = TOOLBAR_GAP).widthIn(max = 480.dp))
+                }
+            }
+            SnackbarHost(snackbars, (if (searching) overKeyboard else place).padding(bottom = SNACKBAR_LIFT)) { data -> Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp)) }
         }
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
         if (choosingPlace) ContentsSheet(document, pages, onJump = ways::jump, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
+        if (choosingResult && searching) ResultsSheet(document.search, onDismiss = { choosingResult = false })
         if (choosingView) ViewSheet(model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
         if (choosingPage) GoToPageDialog(
             document.currentPage,
@@ -408,10 +468,39 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
         offer = null
     }
 
-    fun say(message: Int) {
+    /** A match the search has found. */
+    suspend fun reveal(match: Match) {
+        val document = document ?: return
+        document.reveal(match.page, document.search.placeOf(match), motion, onLeft = ::withdraw)
+    }
+
+    fun say(message: Int, vararg values: Any) {
         scope.launch {
             snackbars.currentSnackbarData?.dismiss()
-            snackbars.showSnackbar(resources.getString(message), duration = SnackbarDuration.Short)
+            snackbars.showSnackbar(resources.getString(message, *values), duration = SnackbarDuration.Short)
+        }
+    }
+}
+
+/** What the search asks of the screen: to bring a match to it, and to say that some pages have no text. */
+@Composable
+private fun SearchMoves(search: DocumentSearch?, ways: Ways) {
+    if (search == null) return
+    LaunchedEffect(search, ways) {
+        snapshotFlow { search.aim }.filterNotNull().collectLatest { match ->
+            search.aimed()
+            search.isGoing = true
+            try {
+                ways.reveal(match)
+            } finally {
+                search.isGoing = false
+            }
+        }
+    }
+    LaunchedEffect(search, ways) {
+        snapshotFlow { search.unread }.filterNotNull().collect { count ->
+            search.said()
+            ways.say(R.string.msg_no_matches_pictures, count)
         }
     }
 }

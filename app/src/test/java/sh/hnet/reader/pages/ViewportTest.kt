@@ -283,4 +283,49 @@ class ViewportTest {
         assertEquals(0.4 + (portrait.height - portrait.top) / 3.0 / (1280 * a4), third.down, 1e-6)
         assertEquals(21, view.spotAt(0.9).page)
     }
+
+    @Test
+    fun aMatchStandsAThirdOfTheWayDown() {
+        val part = PageBox(0.2, 0.5, 0.3, 0.51)
+        val start = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        val view = Viewport.at(document, portrait, start.placeShowing(123, part))
+        val free = portrait.height - portrait.bottom - portrait.top
+        assertEquals(portrait.top + free / 3.0, view.rect(123).top + 0.5 * view.rect(123).height, 2.0)
+        assertTrue(view.shows(123, part))
+        assertFalse(start.shows(123, part))
+        // At the beginning there is nothing above to make room with
+        assertTrue(Viewport.at(document, portrait, start.placeShowing(0, PageBox(0.1, 0.0, 0.2, 0.01))).isAtStart)
+    }
+
+    @Test
+    fun aMatchUnderABarIsNotSeen() {
+        val view = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        val height = view.rect(20).height.toDouble()
+        fun at(y: Int) = PageBox(0.1, (y - view.rect(20).top) / height, 0.2, (y + 10 - view.rect(20).top) / height)
+        assertFalse(view.shows(20, at(portrait.top - 5)))
+        assertTrue(view.shows(20, at(portrait.top + 5)))
+        assertTrue(view.shows(20, at(portrait.height - portrait.bottom - 15)))
+        assertFalse(view.shows(20, at(portrait.height - portrait.bottom - 5)))
+    }
+
+    @Test
+    fun aZoomedPageGoesSidewaysToAMatchOutsideTheScreen() {
+        val zoomed = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 3.0))
+        val away = PageBox(0.8, 0.5, 0.85, 0.51)
+        val view = Viewport.at(document, portrait, zoomed.placeShowing(20, away))
+        assertTrue(view.shows(20, away))
+        assertEquals(3.0, view.zoom, 0.0)
+        // One seen already leaves the page where it is
+        assertEquals(zoomed.x, Viewport.at(document, portrait, zoomed.placeShowing(30, PageBox(0.1, 0.5, 0.15, 0.51))).x, 1.0)
+    }
+
+    @Test
+    fun aMatchAtTheVeryEndIsShown() {
+        val start = Viewport.at(document, portrait, Place(20, 0.4, 0.0, 1.0))
+        for (zoom in listOf(1.0, 2.0)) for (down in listOf(0.5, 0.8, 0.97)) {
+            val part = PageBox(0.2, down, 0.3, down + 0.01)
+            val view = Viewport.at(document, portrait, start.place().copy(zoom = zoom))
+            assertTrue("$zoom $down", Viewport.at(document, portrait, view.placeShowing(document.count - 1, part)).shows(document.count - 1, part))
+        }
+    }
 }
