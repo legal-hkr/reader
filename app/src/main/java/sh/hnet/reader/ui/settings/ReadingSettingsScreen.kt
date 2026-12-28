@@ -12,26 +12,35 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.document.opensProtectedFiles
 import sh.hnet.reader.ui.components.Messages
+import sh.hnet.reader.ui.components.SettingsChoiceRow
 import sh.hnet.reader.ui.components.SettingsGroup
 import sh.hnet.reader.ui.components.SettingsNote
 import sh.hnet.reader.ui.components.SettingsPage
 import sh.hnet.reader.ui.components.SettingsSliderRow
 import sh.hnet.reader.ui.components.SettingsSwitchRow
+import sh.hnet.reader.ui.reading.viewChoices
 import sh.hnet.reader.ui.start.attempt
 
-/** Settings › Reading (SPEC §6.13.2). The view and the volume keys come with their stages. */
+/** Settings › Reading (SPEC §6.13.2). */
 @Composable
 fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
     val app = LocalContext.current.applicationContext as ReaderApplication
+    val singlePage by app.preferences.singlePage.collectAsStateWithLifecycle(null)
+    val volumeKeys by app.preferences.volumeKeys.collectAsStateWithLifecycle(null)
     val darkPages by app.preferences.darkPages.collectAsStateWithLifecycle(null)
     val screenOn by app.preferences.screenOn.collectAsStateWithLifecycle(null)
     val screenOnMinutes by app.preferences.screenOnMinutes.collectAsStateWithLifecycle(null)
     SettingsPage(title = stringResource(R.string.title_settings_reading), onBack = onBack) {
         // Not before it is read, or the switch would turn by itself
+        val single = singlePage ?: return@SettingsPage
+        val keys = volumeKeys ?: return@SettingsPage
         val dark = darkPages ?: return@SettingsPage
         val on = screenOn ?: return@SettingsPage
         val minutes = screenOnMinutes ?: return@SettingsPage
         SettingsGroup {
+            row { shapes ->
+                SettingsChoiceRow(shapes, stringResource(R.string.label_new_documents_view), viewChoices(), single, onChoose = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setSinglePage(it) } } })
+            }
             row { shapes ->
                 SettingsSwitchRow(shapes, R.drawable.ic_dark_mode, stringResource(R.string.label_dark_pages), dark, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setDarkPages(it) } } }, supporting = stringResource(R.string.desc_dark_pages_all))
             }
@@ -51,6 +60,11 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
                     valueText = { stringResource(R.string.value_minutes, it.roundToInt()) },
                     onChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setScreenOnMinutes(it.roundToInt()) } } },
                 )
+            }
+        }
+        SettingsGroup {
+            row { shapes ->
+                SettingsSwitchRow(shapes, R.drawable.ic_volume_up, stringResource(R.string.label_volume_keys), keys, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setVolumeKeys(it) } } }, supporting = stringResource(R.string.desc_volume_keys))
             }
         }
         // The one place that says what is missing on an Android 14 without the newer component

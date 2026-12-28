@@ -33,6 +33,9 @@ class ReaderApplication : Application() {
     /** Whether pages are dark unless a document has its own choice, known at once in the same way. */
     val darkPages: StateFlow<Boolean?> by lazy { preferences.darkPages.stateIn(appScope, SharingStarted.Lazily, null) }
 
+    /** Whether one page is shown at a time unless a document has its own choice, known at once in the same way. */
+    val singlePage: StateFlow<Boolean?> by lazy { preferences.singlePage.stateIn(appScope, SharingStarted.Lazily, null) }
+
     private val lazyPreviews = lazy { Previews(files, engine) }
     val previews: Previews by lazyPreviews
 

@@ -79,13 +79,14 @@ import sh.hnet.reader.ui.components.ErrorDetails
 /**
  * An open document and where the reader is in it. Lives in the view model, so a turn or another theme doesn't open the document again. Everything here belongs to the main thread, except [next] and [needed], which the engine calls on its own.
  *
+ * @param saved The place to open it at, [savedPage] the page that was read there
  * @param guide What leads around the document; closed with it
  * @param scope The view model's, on the main thread
  * @param dark Whether its pages are dark from the first one on
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, private val opened: Long) : PageEngine.Client {
+class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
     private var layout = PageLayout.of(pageCount, ratio(firstSize))
 
@@ -175,6 +176,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     // The place the document was opened at or had before a turn, until the reader moves. It can't always be shown at once: near the end of the document another screen has less under it, and pages not measured yet may make the document look shorter than it is
     private var held: Place? = saved
+
+    /** The place the reader had in the continuous view when they changed to one page: it comes back with that view, unless they have moved since. */
+    private var before: Place? = null
 
     /** A jump under way: until it is over, what is drawn is the place it goes to. */
     private var jump: Jump? = null
@@ -270,7 +274,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     private fun show(next: Viewport) {
         // An animation starts from an older view; sizes of pages may have been read since, and the bar or the strip may have moved
         val now = frame ?: next.frame
-        val shown = if (next.frame != now) Viewport.at(layout, now, next.place()) else if (next.layout === layout) next else next.with(layout)
+        val shown = if (next.frame == now && next.layout === layout) next else next.into(layout, now)
         viewport = shown
         // Moved by the reader, not by a jump
         if (jump == null) {
@@ -292,7 +296,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     }
 
     private fun publish() {
-        demand = shownLast?.let { Demand(atRest(it), moving, thumbnails) }
+        demand = shownLast?.let { Demand(atRest(it), moving, thumbnails, byKeys) }
         engine.wake()
     }
 
@@ -390,7 +394,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         // Back where the search began: nothing to go back to
         val step = wayBack.last
         val view = shownLast
-        if (step != null && view != null && step.sideways == view.frame.sideways && !Jump(view, step.place).isAway) wayBack.forget()
+        if (step != null && view != null && step.sideways == view.frame.sideways && !Jump(view, placeOf(step, view)).isAway) wayBack.forget()
         tellWayBack()
     }
 
@@ -413,6 +417,8 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         val before = viewport
         if (before == null) {
             this.frame = frame
+            // Written down in the continuous view, perhaps
+            if (frame.isAlone) held = held?.let { alone(it, savedPage ?: it.page) }
             return show(Viewport.at(layout, frame, held ?: Place.START))
         }
         // A zoom or a jump goes on while the bar or the strip moves
@@ -431,31 +437,118 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             asked = spot
         }
         // The bar comes back over the document's end: that stays clear of the toolbar
-        val place = held ?: if (rest.top > old.frame.top && !old.frame.isTurned(rest)) old.placeUnder(rest) else old.place()
+        val place = if (old.frame.isAlone != frame.isAlone) otherView(old, frame) else held ?: if (rest.top > old.frame.top && !old.frame.isTurned(rest)) old.placeUnder(rest) else old.place()
         held = place
         zooms[old.frame.sideways] = old.zoom
         val zoom = if (old.frame.sideways == frame.sideways) old.zoom else zooms[frame.sideways] ?: 1.0
-        show(Viewport.at(layout, frame, place.copy(zoom = zoom)))
+        show(old.into(layout, frame, place.copy(zoom = zoom)))
     }
 
-    /** Whether [other] is that of a phone turned or of another window, not only with another room for the bar or the strip. */
-    private fun Frame.isTurned(other: Frame): Boolean = sideways != other.sideways || height != other.height
+    /** Whether [other] is that of a phone turned, of another window or of the other view, not only with another room for the bar or the strip. */
+    private fun Frame.isTurned(other: Frame): Boolean = sideways != other.sideways || height != other.height || isAlone != other.isAlone
+
+    private val Frame.isAlone: Boolean get() = leaf != null
+
+    private fun alone(place: Place, page: Int): Place = if (place.page == page) place else place.copy(page = page, down = 0.0)
+
+    /** The place to keep when the pages are shown the other way: the same page, and the same line of it where it can be seen (LOGIKA §5h, J5). */
+    private fun otherView(old: Viewport, frame: Frame): Place {
+        val place = held ?: old.place()
+        val page = asked?.page ?: old.currentPage()
+        // Near the end of the document the page may stand lower than under the top bar
+        asked = Spot(page)
+        if (frame.isAlone) {
+            before = place
+            return alone(place, page)
+        }
+        return before.also { before = null } ?: if (place.down > 0) place else Viewport.at(layout, frame, place).topOf(page)
+    }
 
     /** Moves the page with the finger by [delta]; returns how much of it the page took. */
     fun drag(delta: Offset): Offset {
         val old = viewport ?: return Offset.Zero
         val next = old.movedBy(-delta.x.toDouble(), -delta.y.toDouble())
         if (next.x == old.x && next.y == old.y) return Offset.Zero
+        byKeys = false
         moves++
         leavePlace()
         show(next)
         return Offset((old.x - next.x).toFloat(), (old.y - next.y).toFloat())
     }
 
-    /** Goes to the beginning of [page] at the same zoom, as the scroller does when it is let go: no jump that could be taken back. */
-    suspend fun goTo(page: Int, spec: AnimationSpec<Float>) {
+    // One page at a time
+
+    /** One page is shown at a time (SPEC §6.2.4). */
+    val isOnePage: Boolean get() = viewport?.frame?.isAlone == true
+
+    /** Where the pages are, counted in pages. */
+    val position: Double get() = viewport?.position ?: 0.0
+
+    /** A page is on its way, or was left half way. */
+    val isBetweenPages: Boolean get() = viewport?.isBetweenPages == true
+
+    /** Moves the page with the finger, and from its edge on to the next one; returns how much of [delta] was used, all of it where there is no edge of the document to show. [from]: the page the finger has begun on. */
+    fun swipe(delta: Offset, from: Int): Offset {
+        val old = viewport ?: return Offset.Zero
+        val slid = old.slidBy(-delta.x.toDouble(), -delta.y.toDouble(), from)
+        if (slid.view.position != old.position || slid.view.x != old.x || slid.view.y != old.y) {
+            moves++
+            leavePlace()
+            show(slid.view)
+        }
+        val isAtEdge = slid.view.position <= 0 || slid.view.position >= pageCount - 1
+        return Offset(if (isAtEdge) -slid.dx.toFloat() else delta.x, if (slid.view.isBetweenPages) delta.y else -slid.dy.toFloat())
+    }
+
+    /** The last page was turned with a key, not with a finger: the next one will be, too. */
+    private var byKeys = false
+
+    /** A finger moves the page: keys don't. */
+    var isDragged = false
+
+    /** The finger has let go between two pages at [velocity] pixels a second, one quicker than [least] turning the page; [from] and [began] as in [Viewport.pageAfter]. */
+    suspend fun settle(velocity: Float, from: Int, began: Double, least: Float, spec: AnimationSpec<Float>) {
+        val view = viewport?.takeIf { it.isBetweenPages } ?: return
+        byKeys = false
+        val page = view.pageAfter(if (velocity < -least) 1 else if (velocity > least) -1 else 0, from, began)
+        val way = (page - view.position) * view.step
+        val place = view.standing(page)
+        // As a part of the way in a second
+        move(null, spec, speed = if (abs(way) < 1) 0f else (-velocity / way).toFloat(), to = { place }) { _, _ -> }
+        readOn()
+    }
+
+    /** A key: to the next page or the one before (LOGIKA §5h, G2, G3). Pressed again on the way it goes on from where that leads. No jump that could be taken back. */
+    suspend fun turnPage(isForward: Boolean, spec: AnimationSpec<Float>) {
+        // A finger has the page, or has just let it go
+        if (isDragged || selection.isChanging || isBetweenPages && !isJumping) return
+        finishZoom()
+        if (isOnePage) {
+            val place = shownLast?.pressed(isForward) ?: return
+            byKeys = true
+            moves++
+            move(null, spec, to = { place }) { _, _ -> }
+        } else {
+            // As the scroller when it is let go (the owner, 28 Dec 2026)
+            val page = aimedPage + if (isForward) 1 else -1
+            if (page >= pageCount) return
+            byKeys = true
+            moves++
+            goTo(page, spec)
+        }
+        readOn()
+    }
+
+    /** The page was changed by reading on: a jump far behind is forgotten. */
+    private fun readOn() {
+        wayBack.readAt(currentPage)
+        tellWayBack()
+    }
+
+    /** Goes to the beginning of [page] at the same zoom, as the scroller does when it is let go: no jump that could be taken back. [from]: where its thumb is, when not at the place left. */
+    suspend fun goTo(page: Int, spec: AnimationSpec<Float>, from: Double? = null) {
         val spot = Spot(page.coerceIn(0, pageCount - 1))
-        move(spot, spec, to = { it.placeOf(spot) }) { _, _ -> }
+        move(spot, spec, from = from, to = { it.placeOf(spot) }) { _, _ -> }
     }
 
     /** Goes to [spot], which the reader has asked for, and remembers the place left (SPEC §6.8.3); [onLeft] when there is something to go back to. [tries]: one of the pages tried from the strip. */
@@ -494,20 +587,33 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             return
         }
         // On its side the phone has another zoom than upright: the line comes back at the one of now
-        move(null, spec, to = { if (it.frame.sideways == step.sideways) step.place else step.place.copy(zoom = it.zoom) }) { _, _ -> wayBack.forget() }
+        move(null, spec, to = { placeOf(step, it) }) { _, _ -> wayBack.forget() }
+    }
+
+    /** The place of a [step] in the [view] of now, which may show the pages the other way. */
+    private fun placeOf(step: WayBack.Step, view: Viewport): Place {
+        val place = when {
+            view.frame.isAlone -> alone(step.place, step.page)
+            // The top of a page that was shown alone
+            step.place.down == 0.0 -> view.topOf(step.place.page).copy(across = step.place.across, zoom = step.place.zoom)
+            else -> step.place
+        }
+        return if (view.frame.sideways == step.sideways) place else place.copy(zoom = view.zoom)
     }
 
     /**
      * Moves to another place in as short a moment however far it is: [Jump]. Called from the screen's scope, which has the clock for it.
      *
      * @param asked The point that was asked for
+     * @param speed How fast it goes already, in parts of the way in a second
+     * @param from Where the scroller's thumb sets off, when not from the place left
      * @param onLeave The old place goes from the screen now; not told when the move is stopped before that
      */
-    private suspend fun move(asked: Spot?, spec: AnimationSpec<Float>, to: (Viewport) -> Place, onLeave: (WayBack.Step, Jump) -> Unit) {
+    private suspend fun move(asked: Spot?, spec: AnimationSpec<Float>, speed: Float = 0f, from: Double? = null, to: (Viewport) -> Place, onLeave: (WayBack.Step, Jump) -> Unit) {
         stopMoving()
         finishZoom()
         val start = viewport ?: return
-        val left = WayBack.Step(held?.copy(zoom = start.zoom) ?: start.place(), start.frame.sideways)
+        val left = WayBack.Step(held?.copy(zoom = start.zoom) ?: start.place(), start.frame.sideways, currentPage)
         val place = to(start)
         val way = Jump(start, place)
         val me = currentCoroutineContext().job
@@ -528,10 +634,10 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
             // Never onto blank paper: the pages there are drawn while the old place still stands
             if (way.isFar) withTimeoutOrNull(PAGES_WAIT_MILLIS) { snapshotFlow { hasPages(way) }.first { it } }
             leaving?.invoke()
-            val from = start.progress
+            val since = from ?: start.progress
             val until = way.end(layout).progress
-            animate(0f, 1f, animationSpec = spec) { part, _ ->
-                sweep = (from + (until - from) * part).coerceIn(0.0, 1.0)
+            animate(0f, 1f, initialVelocity = speed, animationSpec = spec) { part, _ ->
+                sweep = (since + (until - since) * part).coerceIn(0.0, 1.0)
                 show(way.at(layout, part.toDouble()))
             }
             stand(place, asked)
@@ -561,6 +667,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     private fun leavePlace() {
         held = null
         asked = null
+        before = null
     }
 
     /** A finger on the page or on the scroller: the page stands where it is. */
@@ -606,6 +713,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         }
 
     val canMoveSideways: Boolean get() = viewport?.isWiderThanRoom == true
+
+    /** Also when it can't, the continuous view shows with a stretch that its end is reached. */
+    val canMoveDown: Boolean get() = viewport?.isHigherThanRoom == true
 
     /** Two fingers: [change] of the zoom, their middle going from [from] to [to]. */
     fun pinch(change: Float, from: Offset, to: Offset) {
@@ -697,9 +807,12 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         // Turned while the text was read: the finger was somewhere else
         val start = viewport?.takeIf { !before.frame.isTurned(it.frame) } ?: return
         // The page may have moved under the finger with the bar or the strip
-        val wider = start.frame.page.toDouble() / before.frame.page
-        val x = start.rect(0).left + (at.x - before.rect(0).left) * wider
-        val y = start.frame.top + (at.y - before.frame.top) * wider
+        val page = pageAt(before, at) ?: before.currentPage()
+        val now = start.rect(page)
+        val then = before.rect(page)
+        val wider = now.width.toDouble() / then.width
+        val x = now.left + (at.x - then.left) * wider
+        val y = now.top + (at.y - then.top) * wider
         val zoom = column?.let { start.zoomForColumn(it.start, it.endInclusive, side.toDouble()) }
         if (zoom == null) zoomTo(DOUBLE_TAP_ZOOM, x, x, y, spec)
         else zoomTo(zoom, start.acrossOnScreen((column.start + column.endInclusive) / 2), start.frame.width / 2.0, y, spec)
@@ -735,7 +848,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** The page at a point of the screen; null between two pages. */
     fun pageAt(at: Offset): Int? = viewport?.let { pageAt(it, at) }
 
-    private fun pageAt(view: Viewport, at: Offset): Int? = view.visiblePages().firstOrNull { page -> view.rect(page).let { at.y >= it.top && at.y < it.bottom } }
+    private fun pageAt(view: Viewport, at: Offset): Int? = view.pageAt(at.x.toDouble(), at.y.toDouble())
 
     private fun text(page: Int): Deferred<PageText?> = texts.getOrPut(page) {
         scope.async {
@@ -840,17 +953,13 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     // On the engine's thread
 
     override fun needed(): Set<PictureKey> {
-        val view = demand?.viewport ?: return emptySet()
+        val now = demand ?: return emptySet()
+        val view = now.viewport
         val softWidth = RenderPlan.softWidth(view.frame)
         val pages = view.visiblePages()
         val soft = ((pages.first - 1)..(pages.last + 1)).map { Piece.Soft(it, softWidth) }
-        val ahead = RenderPlan.tiles(view, extra = view.frame.height / 4)
-        val tiles = when {
-            !active -> emptyList()
-            ahead.size <= engine.tileLimit -> ahead
-            else -> RenderPlan.tiles(view, extra = 0)
-        }
-        val small = demand?.thumbnails?.let { grid -> grid.pages(pageCount).map { Piece.Soft(it, grid.width) } }.orEmpty()
+        val tiles = if (active) RenderPlan.ahead(view, engine.tileLimit, now.byKeys) else emptyList()
+        val small = now.thumbnails?.let { grid -> grid.pages(pageCount).map { Piece.Soft(it, grid.width) } }.orEmpty()
         return (soft + tiles + small).mapTo(HashSet()) { PictureKey(id, it) }
     }
 

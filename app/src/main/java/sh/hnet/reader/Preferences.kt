@@ -37,6 +37,12 @@ class Preferences(private val context: Context) {
     /** Whether pages are dark, unless something else is chosen for a document (SPEC §6.4). */
     val darkPages: Flow<Boolean> = flag(DARK_PAGES, missing = false)
 
+    /** Whether one page is shown at a time, unless something else is chosen for a document (SPEC §6.13.2). */
+    val singlePage: Flow<Boolean> = flag(SINGLE_PAGE, missing = false)
+
+    /** Whether the volume keys turn pages (LOGIKA §5h, G). */
+    val volumeKeys: Flow<Boolean> = flag(VOLUME_KEYS, missing = false)
+
     /** Whether the screen stays on while a document is read (SPEC §6.13.2). */
     val screenOn: Flow<Boolean> = flag(SCREEN_ON)
 
@@ -52,6 +58,10 @@ class Preferences(private val context: Context) {
 
     suspend fun setDarkPages(on: Boolean) = set(DARK_PAGES, on)
 
+    suspend fun setSinglePage(on: Boolean) = set(SINGLE_PAGE, on)
+
+    suspend fun setVolumeKeys(on: Boolean) = set(VOLUME_KEYS, on)
+
     suspend fun setScreenOn(on: Boolean) = set(SCREEN_ON, on)
 
     suspend fun setScreenOnMinutes(minutes: Int) {
@@ -66,7 +76,7 @@ class Preferences(private val context: Context) {
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(darkPages = it[DARK_PAGES] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, history = it[HISTORY] ?: true) }
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
@@ -74,7 +84,9 @@ class Preferences(private val context: Context) {
             val history = stored[HISTORY]
             stored.clear()
             history?.let { stored[HISTORY] = it }
+            settings.singlePage?.let { stored[SINGLE_PAGE] = it }
             settings.darkPages?.let { stored[DARK_PAGES] = it }
+            settings.volumeKeys?.let { stored[VOLUME_KEYS] = it }
             settings.screenOn?.let { stored[SCREEN_ON] = it }
             settings.screenOnMinutes?.let { stored[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
         }
@@ -86,6 +98,8 @@ class Preferences(private val context: Context) {
 
         private val HISTORY = booleanPreferencesKey("history")
         private val DARK_PAGES = booleanPreferencesKey("dark_pages")
+        private val SINGLE_PAGE = booleanPreferencesKey("single_page")
+        private val VOLUME_KEYS = booleanPreferencesKey("volume_keys")
         private val SCREEN_ON = booleanPreferencesKey("screen_on")
         private val SCREEN_ON_TIME = intPreferencesKey("screen_on_minutes")
 

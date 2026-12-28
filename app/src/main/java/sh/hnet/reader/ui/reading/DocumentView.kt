@@ -1,5 +1,6 @@
 package sh.hnet.reader.ui.reading
 
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.OverscrollEffect
@@ -70,6 +71,7 @@ import kotlinx.coroutines.launch
 import sh.hnet.reader.document.PageMatches
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.pages.Frame
+import sh.hnet.reader.pages.Leaf
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.pages.PageRect
@@ -94,12 +96,16 @@ private const val TABLET_WIDTH_DP = 600
 /** Free at each side of a column that a double tap fits to the screen (SPEC §6.3.4). */
 private val COLUMN_SIDE = 12.dp
 
+/** From this speed in a second on a page let go is turned, however far it is, as in M3's pager. */
+private val TURN_SPEED = 400.dp
+
 /** A drag this close to the vertical (tangent of 30°) keeps the column in place (SPEC §6.3.3). */
 private const val COLUMN_TANGENT = 0.577f
 
 /**
- * The pages one under another (SPEC §5.1). Scrolling, zoom and drawing share one record of the place, [DocumentState.viewport]; what is drawn is whatever of it is in memory, stretched until the sharp pieces come.
+ * The pages one under another (SPEC §5.1), or one at a time, turned from the side (LOGIKA §5h, J). Scrolling, zoom and drawing share one record of the place, [DocumentState.viewport]; what is drawn is whatever of it is in memory, stretched until the sharp pieces come.
  *
+ * @param isOnePage One page at a time
  * @param colors Those pages are shown in; the theme's have to go with them
  * @param room The width it has beside the strip of pages, and the room kept free of a page at both edges as long as it isn't zoomed: the camera's. The view itself is laid out in it with [beside]
  * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
@@ -109,7 +115,7 @@ private const val COLUMN_TANGENT = 0.577f
  * @param onPicture A long press on a page that is only a picture, where there is no text to select
  */
 @Composable
-fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, keyboard: Density.() -> Int, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, keyboard: Density.() -> Int, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -138,7 +144,8 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
                 val side = room.side(part).roundToPx()
                 val free = width - 2 * side
                 val page = if (tablet) min(free, WIDEST_PAGE.roundToPx()) else free
-                return Frame(width, size.height, top.roundToPx(), max(bottomRoom.roundToPx(), keyboard()), PAGE_GAP.toPx().toDouble(), side, page, sideways = whole > size.height)
+                val leaf = if (isOnePage) Leaf(bar.camera.roundToPx(), size.height - bottomRoom.roundToPx()) else null
+                return Frame(width, size.height, top.roundToPx(), max(bottomRoom.roundToPx(), keyboard()), PAGE_GAP.toPx().toDouble(), side, page, sideways = whole > size.height, leaf)
             }
             val now = frame(part, bar.now)
             // Only the room is watched: the view would be laid out for every step of a scroll too
@@ -167,7 +174,7 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
             .overscroll(overscroll)
             .magnifier(sourceCenter = { selection.lens() }, zoom = lens)
             .pointerInput(state, overscroll, zoomSpec, side) {
-                readingGestures(state, overscroll, haptic, onTap = { tapped() }, onLink = { followed(it) }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
+                readingGestures(state, overscroll, zoomSpec, haptic, onTap = { tapped() }, onLink = { followed(it) }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
             },
     ) {
         // Read here, so that a new picture and a step of the crossfade draw again without composing
@@ -175,18 +182,25 @@ fun DocumentView(state: DocumentState, colors: PageColors, room: StripRoom, bar:
         tick
         val view = state.viewport ?: return@Canvas
         drawPages(state, colors, view, System.nanoTime())
-        for (page in view.visiblePages()) search.on(page)?.let { found -> drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) }
-        state.pressed?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
-        val on = selection.current?.on ?: return@Canvas
+        for (page in view.visiblePages()) search.on(page)?.let { found -> within(view.slot(page)) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
+        state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) }
+        val on = selection.current?.on?.takeUnless { view.isAside(it.page) } ?: return@Canvas
         val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
         val paper = papers.of(on.page, on.size)
-        drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
-        for (isEnd in listOf(false, true)) {
-            val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
-            if (handle.box.bottom < 0 || handle.box.top > size.height) continue
-            drawHandle(handle, clearestOn(paper(if (isEnd) boxes.last() else boxes.first()), handles))
+        within(view.slot(on.page)) {
+            drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) }
+            for (isEnd in listOf(false, true)) {
+                val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
+                if (handle.box.bottom < 0 || handle.box.top > size.height) continue
+                drawHandle(handle, clearestOn(paper(if (isEnd) boxes.last() else boxes.first()), handles))
+            }
         }
     }
+}
+
+/** Only in the room of one page, when it has one of its own ([Viewport.slot]). */
+internal fun DrawScope.within(slot: ClosedFloatingPointRange<Float>?, draw: DrawScope.() -> Unit) {
+    if (slot == null) draw() else clipRect(left = slot.start, right = slot.endInclusive) { draw() }
 }
 
 private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: Viewport, now: Long) {
@@ -196,7 +210,7 @@ private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: 
         // A page that can't be drawn has its own surface instead of paper
         if (page in state.failures) continue
         val rect = view.rect(page)
-        drawPaper(colors, state.look(page), IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height)) { drawPage(state, it, page, rect, softWidth, tiles[page].orEmpty(), now) }
+        within(view.slot(page)) { drawPaper(colors, state.look(page), IntOffset(rect.left, rect.top), IntSize(rect.width, rect.height)) { drawPage(state, it, page, rect, softWidth, tiles[page].orEmpty(), now) } }
     }
 }
 
@@ -300,10 +314,23 @@ private fun DrawScope.drawPage(state: DocumentState, print: Print, page: Int, re
     }
 }
 
+/** The only way a drag moves the page, decided at its beginning and kept to its end. */
+private enum class Lock {
+    NONE, DOWN, ACROSS;
+
+    fun of(delta: Offset): Offset = when (this) {
+        NONE -> delta
+        DOWN -> delta.copy(x = 0f)
+        ACROSS -> delta.copy(y = 0f)
+    }
+
+    fun of(velocity: Velocity): Velocity = of(Offset(velocity.x, velocity.y)).let { Velocity(it.x, it.y) }
+}
+
 /**
- * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, a pinch that also moves, a tap, a double tap, a tap on a link, which waits for no second one, a long press that selects text, and the handles of the selected text.
+ * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, turning the pages of the one-page view, a pinch that also moves, a tap, a double tap, a tap on a link, which waits for no second one, a long press that selects text, and the handles of the selected text.
  */
-private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, haptic: HapticFeedback, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
+private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, turnSpec: AnimationSpec<Float>, haptic: HapticFeedback, onTap: () -> Unit, onLink: (PageLink) -> Unit, onPicture: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
     val selection = state.selection
     val decay = splineBasedDecay<Offset>(this@readingGestures)
     val taps = Taps(viewConfiguration.doubleTapTimeoutMillis, DOUBLE_TAP_SLOP.toPx())
@@ -316,11 +343,24 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         state.dropColumn()
     }
 
-    fun drag(delta: Offset) {
-        // Sideways there is nothing to stretch when the page is no wider than the screen
-        val wanted = if (state.canMoveSideways) delta else delta.copy(x = 0f)
-        if (overscroll == null) state.drag(wanted) else overscroll.applyToScroll(wanted, NestedScrollSource.UserInput) { state.drag(it) }
+    /** [from]: the page the finger has begun on. */
+    fun drag(delta: Offset, from: Int) {
+        val turns = state.isOnePage && state.pageCount > 1
+        // There is nothing to stretch where the page can't go at all
+        val wanted = Offset(if (state.canMoveSideways || turns) delta.x else 0f, if (state.canMoveDown) delta.y else 0f)
+        fun move(by: Offset) = if (state.isOnePage) state.swipe(by, from) else state.drag(by)
+        if (overscroll == null) move(wanted) else overscroll.applyToScroll(wanted, NestedScrollSource.UserInput) { move(it) }
     }
+
+    /** What the finger has left goes on by itself: a page half way comes or goes, else the page scrolls on. */
+    suspend fun goOn(velocity: Velocity, from: Int, began: Double): Velocity {
+        if (!state.isBetweenPages) return state.fling(velocity, decay)
+        state.settle(velocity.x, from, began, TURN_SPEED.toPx(), turnSpec)
+        return velocity
+    }
+
+    // The gestures began anew under a finger that was turning a page
+    if (state.isBetweenPages && !state.isJumping) motion = launch { goOn(Velocity.Zero, state.currentPage, state.position) }
 
     fun selectedOther() = haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
@@ -343,6 +383,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val grabbed = selection.take(down.position, HANDLE.toPx(), HANDLE_TOUCH.toPx() / 2)
         // With something selected a tap ends that, and does nothing else
         val ends = selection.current != null
+        val aimed = state.aimedPage
         // A press stops a fling, and that is all it does. A double tap's zoom goes on under it to its end; it is no tap either
         val repeated = taps.repeats(down.uptimeMillis, down.position.x, down.position.y)
         val stopped = grabbed || repeated || state.flinging || state.zooming
@@ -380,16 +421,20 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
             if (!state.zooming) motion?.cancel()
             state.stopMoving()
         }
+        // Also a page that is still on its way: quick swipes turn a page each. One a jump was only waiting for never came
+        val from = aimed.takeIf { abs(it - state.currentPage) <= 1 } ?: state.currentPage
+        val began = state.position
         val tracker = VelocityTracker()
         tracker.addPointerInputChange(down)
         var travel = Offset.Zero
         var dragging = false
         var pinching = false
-        var inColumn = false
+        var lock = Lock.NONE
         var up = down
         fun moved() {
             if (dragging) return
             dragging = true
+            state.isDragged = true
             marking?.cancel()
             state.pressed = null
             if (holding?.isActive == true) {
@@ -420,10 +465,9 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     }
                     moved()
                     pinching = true
-                    inColumn = false
-                    val from = event.calculateCentroid(useCurrent = false)
-                    val to = event.calculateCentroid(useCurrent = true)
-                    if (from.isSpecified && to.isSpecified) state.pinch(event.calculateZoom(), from, to)
+                    val before = event.calculateCentroid(useCurrent = false)
+                    val now = event.calculateCentroid(useCurrent = true)
+                    if (before.isSpecified && now.isSpecified) state.pinch(event.calculateZoom(), before, now)
                     tracker.resetTracking()
                     event.changes.forEach { it.consume() }
                     continue
@@ -431,6 +475,8 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 if (pinching) {
                     pinching = false
                     state.pinchEnded()
+                    // The finger left over from a pinch turns no page seen whole
+                    lock = if (state.isOnePage && !state.canMoveSideways) Lock.DOWN else Lock.NONE
                 }
                 val change = pressed.first()
                 if (selecting) {
@@ -444,17 +490,25 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 val step = event.calculatePan()
                 if (!dragging) {
                     travel += change.positionChange()
-                    if (travel.getDistance() > viewConfiguration.touchSlop) {
+                    val distance = travel.getDistance()
+                    if (distance > viewConfiguration.touchSlop) {
                         moved()
-                        inColumn = abs(travel.x) <= COLUMN_TANGENT * abs(travel.y)
+                        lock = when {
+                            state.isBetweenPages -> Lock.ACROSS
+                            !state.isOnePage || state.canMoveSideways -> if (abs(travel.x) <= COLUMN_TANGENT * abs(travel.y)) Lock.DOWN else Lock.NONE
+                            else -> if (abs(travel.x) > abs(travel.y)) Lock.ACROSS else Lock.DOWN
+                        }
+                        // The quickest swipe is over with this very step
+                        if (state.isOnePage) drag(lock.of(travel * (1 - viewConfiguration.touchSlop / distance)), from)
                     }
                 } else if (step != Offset.Zero) {
-                    drag(if (inColumn) step.copy(x = 0f) else step)
+                    drag(lock.of(step), from)
                 }
                 if (dragging) change.consume()
             }
             follows = link != null && !dragging && !selecting && !up.isConsumed
         } finally {
+            state.isDragged = false
             if (pinching) state.pinchEnded()
             marking?.cancel()
             holding?.cancel()
@@ -472,10 +526,11 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 if (taps.interrupted()) single()
                 val limit = viewConfiguration.maximumFlingVelocity
                 val measured = tracker.calculateVelocity(Velocity(limit, limit))
-                val velocity = if (taken) Velocity.Zero else if (inColumn || !state.canMoveSideways) measured.copy(x = 0f) else measured
+                // Where the page can't go there is no speed either: the edge would take it for its own
+                val velocity = if (taken) Velocity.Zero else lock.of(measured).run { Velocity(if (state.canMoveSideways || state.isBetweenPages) x else 0f, if (state.canMoveDown && !state.isBetweenPages) y else 0f) }
                 motion = launch {
                     // Also without speed: it lets a stretched page go back
-                    if (overscroll == null) state.fling(velocity, decay) else overscroll.applyToFling(velocity) { state.fling(it, decay) }
+                    if (overscroll == null) goOn(velocity, from, began) else overscroll.applyToFling(velocity) { goOn(it, from, began) }
                 }
             }
             follows && link != null -> {
@@ -502,6 +557,8 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 Taps.Tap.DOUBLE -> motion = launch { onDoubleTap(up.position) }
             }
         }
+        // A finger that only stopped a page on its way
+        if (!dragging && state.isBetweenPages && !state.isJumping) motion = launch { goOn(Velocity.Zero, from, began) }
     }
 }
 
@@ -546,17 +603,21 @@ fun OnPage(state: DocumentState, page: Int, modifier: Modifier = Modifier, conte
         modifier.layout { measurable, constraints ->
             val content = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
             layout(constraints.maxWidth, constraints.maxHeight) {
-                val rect = state.viewport?.rect(page) ?: return@layout
-                val left = max(rect.left, 0)
-                val right = min(rect.right, constraints.maxWidth)
+                val view = state.viewport ?: return@layout
+                val rect = view.rect(page)
+                val slot = view.slot(page) ?: 0f..constraints.maxWidth.toFloat()
+                val left = max(rect.left, slot.start.roundToInt()).coerceAtLeast(0)
+                val right = min(rect.right, slot.endInclusive.roundToInt()).coerceAtMost(constraints.maxWidth)
                 val top = max(rect.top, 0)
                 val bottom = min(rect.bottom, constraints.maxHeight)
                 // Never over the page next to it: with only a strip of this one on the screen it slides out with it
                 content.place((left + right - content.width) / 2, ((top + bottom - content.height) / 2).coerceIn(rect.top, max(rect.top, rect.bottom - content.height)))
             }
         }.drawWithContent {
-            val rect = state.viewport?.rect(page) ?: return@drawWithContent
-            clipRect(rect.left.toFloat(), rect.top.toFloat(), rect.right.toFloat(), rect.bottom.toFloat()) { this@drawWithContent.drawContent() }
+            val view = state.viewport ?: return@drawWithContent
+            val rect = view.rect(page)
+            val slot = view.slot(page) ?: 0f..size.width
+            clipRect(max(rect.left.toFloat(), slot.start), rect.top.toFloat(), min(rect.right.toFloat(), slot.endInclusive), rect.bottom.toFloat()) { this@drawWithContent.drawContent() }
         },
     ) { content() }
 }

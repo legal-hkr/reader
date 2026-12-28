@@ -72,11 +72,11 @@ private val BUBBLE_WIDTH = 232.dp
 private const val HIDE_AFTER_MILLIS = 1_500L
 
 /**
- * The family's fast scroller (Music's, Gallery's) for a document (SPEC §6.3.1): a thumb on the end edge, shown while the pages scroll and 1.5 s after; dragged, it moves evenly by pages with the page's number beside it, and let go it leaves the top of that page under the top bar. Hidden from TalkBack.
+ * The family's fast scroller (Music's, Gallery's) for a document (SPEC §6.3.1): a thumb on the end edge, shown while the pages scroll and 1.5 s after; dragged, it moves evenly by pages with the page's number beside it, and let go it leaves the top of that page under the top bar. Not in the one-page view, where nothing scrolls through the document (the owner, 28 Dec 2026). Hidden from TalkBack.
  */
 @Composable
 fun DocumentScroller(document: DocumentState, pages: PageColors, modifier: Modifier = Modifier) {
-    if (document.pageCount < FEWEST_PAGES) return
+    if (document.pageCount < FEWEST_PAGES || document.isOnePage) return
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val scroll = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
@@ -126,7 +126,7 @@ fun DocumentScroller(document: DocumentState, pages: PageColors, modifier: Modif
                             fun letGo() {
                                 dragging = false
                                 // Drawn to the very beginning or end it stays there
-                                if (held > 0 && held < 1) scope.launch { document.goTo(document.currentPage, scroll) }
+                                if (held > 0 && held < 1) scope.launch { document.goTo(document.currentPage, scroll, from = held) }
                             }
                             detectVerticalDragGestures(
                                 onDragStart = {

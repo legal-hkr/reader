@@ -28,10 +28,11 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -138,7 +139,8 @@ fun SearchToolbar(search: DocumentSearch, onStep: (Int) -> Unit, onList: () -> U
         modifier = modifier,
     ) {
         StepButton(R.drawable.ic_keyboard_arrow_up, stringResource(R.string.tooltip_previous_match), found, search) { onStep(-1) }
-        Row(Modifier.widthIn(min = COUNT_WIDTH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        // The toolbar's own row begins at the top
+        Row(Modifier.align(Alignment.CenterVertically).widthIn(min = COUNT_WIDTH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             if (search.isRunning) LoadingIndicator(Modifier.size(20.dp))
             val number = search.current
             val text = when {
@@ -172,7 +174,7 @@ private fun StepButton(icon: Int, label: String, enabled: Boolean, search: Docum
             snapshotFlow { search.isGoing }.first { !it }
         }
     }
-    IconButton(onClick = { if (repeated) repeated = false else onStep() }, enabled = enabled, interactionSource = touches) {
+    FilledTonalIconButton(onClick = { if (repeated) repeated = false else onStep() }, shapes = IconButtonDefaults.shapes(), enabled = enabled, interactionSource = touches) {
         Icon(painterResource(icon), contentDescription = label)
     }
 }

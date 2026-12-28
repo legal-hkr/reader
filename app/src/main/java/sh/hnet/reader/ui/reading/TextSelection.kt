@@ -59,6 +59,9 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
     /** A finger is changing it. */
     val isChanging: Boolean get() = drag != null
 
+    /** It is on a page beside the one shown alone: nothing of it is to be seen, though the strip of previews may lie where it would be. */
+    val isAside: Boolean get() = current?.let { document.viewport?.isAside(it.on.page) } == true
+
     /** Where the finger is, once it has moved. */
     private var finger by mutableStateOf<Offset?>(null)
 
@@ -203,8 +206,9 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
     /** The drop at one end, [size] wide and high: outside the text, and on the other side where the screen ends. */
     fun handle(isEnd: Boolean, size: Float): Handle? {
         val selected = current ?: return null
+        val view = document.viewport?.takeUnless { isAside } ?: return null
         val edge = edge(selected, isEnd) ?: return null
-        val width = document.viewport?.frame?.width ?: return null
+        val width = view.frame.width
         val toRight = if (isEnd) edge.right + size <= width else edge.left < size
         val left = if (toRight) edge.left else edge.left - size
         val top = edge.bottom + MARK_PART * edge.height

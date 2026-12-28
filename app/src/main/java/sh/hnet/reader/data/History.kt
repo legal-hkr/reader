@@ -17,8 +17,8 @@ import kotlinx.coroutines.sync.withLock
 import sh.hnet.reader.Preferences
 import sh.hnet.reader.pages.Place
 
-/** A document that has just been opened; [dark] as in [DocumentRecord]. */
-class OpenedDocument(val fingerprint: String, val address: String, val name: String, val pageCount: Int, val dark: Boolean? = null)
+/** A document that has just been opened; [dark] and [single] as in [DocumentRecord]. */
+class OpenedDocument(val fingerprint: String, val address: String, val name: String, val pageCount: Int, val dark: Boolean? = null, val single: Boolean? = null)
 
 /** What was taken out of the history, for Undo. The access to the files waits with it until [History.forget]. */
 class Removed internal constructor(internal val records: List<DocumentRecord>)
@@ -82,7 +82,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
             record.address != null -> record.copy(openedAt = time)
             else -> record
         }
-        write(entry.copy(dark = document.dark), former)
+        write(entry.copy(dark = document.dark, single = document.single), former)
         releaseUnlisted()
     }
 
@@ -93,10 +93,10 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         write(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time), null)
     }
 
-    /** Writes down whether the pages of a document are dark, whatever Settings say; null when they decide again. */
-    suspend fun choose(fingerprint: String, dark: Boolean?) = change {
+    /** Writes down whether the pages of a document are dark and shown one at a time, whatever Settings say; null where they decide again. */
+    suspend fun choose(fingerprint: String, dark: Boolean?, single: Boolean?) = change {
         if (!isOn()) return@change
-        write((documents.get(fingerprint) ?: DocumentRecord.of(fingerprint, Place.START, 0, now())).copy(dark = dark), null)
+        write((documents.get(fingerprint) ?: DocumentRecord.of(fingerprint, Place.START, 0, now())).copy(dark = dark, single = single), null)
     }
 
     /** Puts a bookmark on a [page] of a document or takes it off. */
@@ -149,7 +149,7 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
             val newer = documents.get(record.fingerprint) ?: return@mapNotNull record
             val marked = newer.withBookmarks(newer.bookmarked + record.bookmarked)
             when {
-                newer.address == null -> marked.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt, dark = newer.dark ?: record.dark)
+                newer.address == null -> marked.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt, dark = newer.dark ?: record.dark, single = newer.single ?: record.single)
                 marked != newer -> marked
                 else -> null
             }

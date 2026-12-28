@@ -21,14 +21,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import sh.hnet.reader.R
+import sh.hnet.reader.ui.components.ConnectedChoice
 import sh.hnet.reader.ui.components.SettingsGroup
 import sh.hnet.reader.ui.components.SettingsNote
 import sh.hnet.reader.ui.components.SettingsSwitchRow
 import sh.hnet.reader.ui.components.settingsRowColors
 
-/** How the pages of this document look (SPEC §6.2.6). Without a scrim: the page is to be seen as it changes. One page at a time and cropped margins come in a later stage. */
+/** How the pages of this document look (SPEC §6.2.6). Without a scrim: the page is to be seen as it changes. [onSingle]: null for a document of one page, which has nothing to choose. Cropped margins come in a later stage. */
 @Composable
-fun ViewSheet(dark: Boolean, onDark: (Boolean) -> Unit, onDismiss: () -> Unit) {
+fun ViewSheet(single: Boolean, onSingle: ((Boolean) -> Unit)?, dark: Boolean, onDark: (Boolean) -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
@@ -37,6 +38,7 @@ fun ViewSheet(dark: Boolean, onDark: (Boolean) -> Unit, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(stringResource(R.string.title_view), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp).semantics { heading() })
+            if (onSingle != null) ConnectedChoice(viewChoices(), single, onChoose = onSingle)
             SettingsGroup {
                 row { shapes -> SettingsSwitchRow(shapes, R.drawable.ic_dark_mode, stringResource(R.string.label_dark_pages), dark, onDark, supporting = stringResource(R.string.desc_dark_pages), colors = settingsRowColors(MaterialTheme.colorScheme.surfaceContainerHighest)) }
             }
@@ -44,3 +46,7 @@ fun ViewSheet(dark: Boolean, onDark: (Boolean) -> Unit, onDismiss: () -> Unit) {
         }
     }
 }
+
+/** The two views, each with whether it shows one page at a time. */
+@Composable
+fun viewChoices(): List<Pair<Boolean, String>> = listOf(false to stringResource(R.string.label_view_continuous), true to stringResource(R.string.label_view_single))

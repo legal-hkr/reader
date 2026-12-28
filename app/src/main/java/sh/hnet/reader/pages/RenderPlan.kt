@@ -20,8 +20,8 @@ sealed interface Work {
     data class Draw(val piece: Piece) : Work
 }
 
-/** What a view wants drawn; published by the view, read by the queue. [moving]: a pinch or a fast fling, when sharp tiles would be stale before they are done (LOGIKA §1.2). */
-class Demand(val viewport: Viewport, val moving: Boolean, val thumbnails: Thumbnails? = null)
+/** What a view wants drawn; published by the view, read by the queue. [moving]: a pinch or a fast fling, when sharp tiles would be stale before they are done (LOGIKA §1.2). [byKeys]: the pages are turned with keys, which may lead to another part of the next one than a finger does. */
+class Demand(val viewport: Viewport, val moving: Boolean, val thumbnails: Thumbnails? = null, val byKeys: Boolean = false)
 
 /** The small pictures a grid of pages shows (SPEC §5.5): soft pages [width] pixels wide of the pages [shown], and [ahead] more of them before and after. */
 data class Thumbnails(val shown: List<Int>, val width: Int, val ahead: Int) {
@@ -69,13 +69,21 @@ object RenderPlan {
         val near = listOf(range.last + 1, range.first - 1).filter { it in 0 until layout.count }
         measure(near)?.let { return it }
         soft(near)?.let { return it }
-        // A strip above and below the screen, so that slow scrolling meets sharp pages; only when it doesn't push out what is on the screen
-        if (!demand.moving) {
-            val ahead = tiles(view, extra = view.frame.height / 4)
-            if (ahead.size <= tileLimit) ahead.firstOrNull { !has(it) }?.let { return Work.Draw(it) }
-        }
+        if (!demand.moving) ahead(view, tileLimit, demand.byKeys).firstOrNull { !has(it) }?.let { return Work.Draw(it) }
         // One at a time: reading a page can take as long as drawing it, and something visible may be wanted meanwhile
         return measure(0 until layout.count)
+    }
+
+    /** The tiles worth having with those on the screen: a strip above and below it, so that slow scrolling meets sharp pages, and the pages beside the one shown alone (LOGIKA §5h, J6). Only as many as don't push out what is on the screen: [limit]. */
+    fun ahead(view: Viewport, limit: Int, byKeys: Boolean = false): List<Piece.Tile> {
+        var all = tiles(view, extra = view.frame.height / 4)
+        if (all.size > limit) all = tiles(view, extra = 0)
+        for (neighbor in view.neighbors(byKeys)) {
+            val more = (all + tiles(neighbor, extra = 0)).distinct()
+            if (more.size > limit) break
+            all = more
+        }
+        return all
     }
 
     /** The tiles of the pages on the screen (and [extra] pixels around it), from the middle of the screen outwards. */

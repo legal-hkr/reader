@@ -4,8 +4,8 @@ import kotlin.math.abs
 
 /** The way back after a jump: only the last one counts (the owner). From anywhere else Back leads to the beginning of the document, and from there out of it. */
 class WayBack {
-    /** [sideways]: the phone lay on its side, so the place's zoom is that orientation's. */
-    data class Step(val place: Place, val sideways: Boolean)
+    /** [sideways]: the phone lay on its side, so the place's zoom is that orientation's. [page]: the one that was read; the place may begin at the end of the one before. */
+    data class Step(val place: Place, val sideways: Boolean, val page: Int = place.page)
 
     // The page the jump has led to
     private var landing = 0

@@ -111,7 +111,7 @@ val Configuration.hasRoomForStrip: Boolean get() = screenWidthDp.dp - STRIP >= L
  * @param camera What is left of it when the bar has gone
  * @param part How much of the bar is in, from 0 to 1; read while laying out
  */
-class BarRoom(private val height: Dp, private val camera: Dp, private val isShown: Boolean, val part: () -> Float) {
+class BarRoom(private val height: Dp, val camera: Dp, private val isShown: Boolean, val part: () -> Float) {
     val now: Dp get() = lerp(camera, height, part())
 
     /** What [now] is on its way to. */

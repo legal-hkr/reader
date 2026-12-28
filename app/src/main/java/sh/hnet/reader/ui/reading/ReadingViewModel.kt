@@ -113,16 +113,21 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     var printable by mutableStateOf(false)
         private set
 
-    // Dark pages chosen for this document, null when Settings decide; and what Settings say, null until they are read
+    // Dark pages and the view chosen for this document, null when Settings decide; and what Settings say, null until they are read
     private val listed = app.entries.value?.firstOrNull { it.address == uri.toString() }
     private var ownDark by mutableStateOf(handle.get<Boolean>(DARK) ?: listed?.dark)
     private var allDark by mutableStateOf(app.darkPages.value)
+    private var ownSingle by mutableStateOf(handle.get<Boolean>(SINGLE) ?: listed?.single)
+    private var allSingle by mutableStateOf(app.singlePage.value)
 
     // Of a document that isn't in the history, what was chosen is known only by its fingerprint
-    private var isChoiceKnown by mutableStateOf(DARK in handle || listed != null)
+    private var isChoiceKnown by mutableStateOf(DARK in handle && SINGLE in handle || listed != null)
 
     /** Whether the pages are dark: as chosen for this document, else as in Settings (SPEC §6.4). Null until that is known. */
     val dark: Boolean? get() = if (isChoiceKnown) ownDark ?: allDark else null
+
+    /** Whether one page is shown at a time, decided and known in the same way (SPEC §6.2.6). */
+    val single: Boolean? get() = if (isChoiceKnown) ownSingle ?: allSingle else null
 
     /** The pages with a bookmark, in order; null while there can be none: with the history off nothing is kept of a document (LOGIKA §5h, K1). */
     var bookmarks by mutableStateOf<Set<Int>?>(null)
@@ -141,8 +146,8 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     private var fingerprint: String? = null
     private var password: String? = null
 
-    /** The place to open the document at, from before the process was ended. */
-    private var saved: Place? = handle.get<Bundle>(PLACE)?.takeIf { it.containsKey(PAGE) }?.let { Place(it.getInt(PAGE), it.getDouble(DOWN), it.getDouble(ACROSS), it.getDouble(ZOOM)) }
+    /** The place to open the document at and the page read there, from before the process was ended. */
+    private var saved: Pair<Place, Int>? = handle.get<Bundle>(PLACE)?.takeIf { it.containsKey(PAGE) }?.let { Place(it.getInt(PAGE), it.getDouble(DOWN), it.getDouble(ACROSS), it.getDouble(ZOOM)) to it.getInt(CURRENT) }
 
     /** The place written last. */
     private var kept: Place? = null
@@ -150,9 +155,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     init {
         // Asked for only when the system saves the screen
         handle.setSavedStateProvider(PLACE) {
-            val place = (state as? ReadingState.Ready)?.document?.placeToKeep()?.first ?: saved
+            val last = (state as? ReadingState.Ready)?.document?.placeToKeep() ?: saved
             Bundle().apply {
-                if (place != null) {
+                last?.let { (place, current) ->
+                    putInt(CURRENT, current)
                     putInt(PAGE, place.page)
                     putDouble(DOWN, place.down)
                     putDouble(ACROSS, place.across)
@@ -174,6 +180,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                 showDark()
             }
         }
+        viewModelScope.launch { app.singlePage.filterNotNull().collect { allSingle = it } }
         open()
     }
 
@@ -182,9 +189,21 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         ownDark = on.takeIf { it != allDark }
         handle[DARK] = ownDark
         showDark()
+        keepChoice()
+    }
+
+    /** One page at a time or all of them one under another, in the same way. */
+    fun chooseSingle(on: Boolean) {
+        ownSingle = on.takeIf { it != allSingle }
+        handle[SINGLE] = ownSingle
+        keepChoice()
+    }
+
+    private fun keepChoice() {
         val fingerprint = fingerprint ?: return
-        val chosen = ownDark
-        app.appScope.launch { app.history.choose(fingerprint, chosen) }
+        val dark = ownDark
+        val single = ownSingle
+        app.appScope.launch { app.history.choose(fingerprint, dark, single) }
     }
 
     private fun showDark() {
@@ -245,8 +264,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         if (!barsShown) toggleBars()
         fileName = facts.name
         ownDark = null
+        ownSingle = null
         isChoiceKnown = false
         handle.remove<Boolean>(DARK)
+        handle.remove<Boolean>(SINGLE)
         hold(file, another)
         show(null, began)
     }
@@ -306,11 +327,13 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     private suspend fun show(password: String?, began: Long) {
         val file = file ?: return
         val known = fingerprint?.let { app.history.remembered(it, uri.toString()) }
-        val place = saved ?: known?.place
+        val place = saved ?: known?.let { it.place to it.current }
         // Chosen before the process ended: with the history off it is written nowhere else
         if (DARK !in handle) ownDark = known?.dark
+        if (SINGLE !in handle) ownSingle = known?.single
         isChoiceKnown = true
         app.darkPages.filterNotNull().first().let { allDark = it }
+        app.singlePage.filterNotNull().first().let { allSingle = it }
         val screen = currentCoroutineContext().job
         // Not left half way: a document opened for a screen that has just gone still has to be closed
         val refusal = withContext(NonCancellable) {
@@ -334,7 +357,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                         throw e
                     }
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.takeIf { it.page < count }, app.engine, viewModelScope, dark == true, began)
+                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, began)
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
@@ -371,7 +394,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         val fingerprint = fingerprint ?: return
         kept = null
         val address = uri.toString()
-        val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount, ownDark)
+        val opened = OpenedDocument(fingerprint, address, fileName ?: uri.lastPathSegment ?: address, document.pageCount, ownDark, ownSingle)
         val (place, current) = placeOf(document) ?: (Place.START to 0)
         app.appScope.launch { app.history.opened(opened, place, current) }
     }
@@ -509,8 +532,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     companion object {
         private const val BARS = "bars"
         private const val DARK = "dark"
+        private const val SINGLE = "single"
         private const val PLACE = "place"
         private const val PAGE = "page"
+        private const val CURRENT = "current"
         private const val DOWN = "down"
         private const val ACROSS = "across"
         private const val ZOOM = "zoom"

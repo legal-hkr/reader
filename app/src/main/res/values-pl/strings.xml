@@ -204,4 +204,12 @@
     <string name="msg_no_bookmarks">Tu pojawią się strony z zakładką</string>
     <string name="msg_bookmark_removed">Usunięto zakładkę</string>
     <string name="error_bookmark">Nie udało się zmienić zakładki.</string>
+
+    <!-- One page and volume keys (stage 5b) -->
+    <string name="label_view_continuous">Ciągły</string>
+    <string name="label_view_single">Jedna strona</string>
+    <string name="label_new_documents_view">Widok nowych dokumentów</string>
+    <string name="desc_reading_single">Widok jednej strony</string>
+    <string name="label_volume_keys">Przyciski głośności zmieniają strony</string>
+    <string name="desc_volume_keys">W widoku ciągłym przewijają o jeden ekran.</string>
 </resources>

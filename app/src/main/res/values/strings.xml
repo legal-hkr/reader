@@ -205,4 +205,12 @@
     <string name="msg_no_bookmarks">Bookmarked pages will appear here</string>
     <string name="msg_bookmark_removed">Bookmark removed</string>
     <string name="error_bookmark">Couldn’t change the bookmark.</string>
+
+    <!-- One page and volume keys (stage 5b) -->
+    <string name="label_view_continuous">Continuous</string>
+    <string name="label_view_single">Single page</string>
+    <string name="label_new_documents_view">View for new documents</string>
+    <string name="desc_reading_single">Single-page view</string>
+    <string name="label_volume_keys">Volume keys turn pages</string>
+    <string name="desc_volume_keys">In the continuous view, they scroll by one screen.</string>
 </resources>

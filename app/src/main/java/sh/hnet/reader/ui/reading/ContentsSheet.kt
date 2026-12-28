@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -48,8 +46,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,9 +63,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +76,7 @@ import sh.hnet.reader.R
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.ContentsEntry
 import sh.hnet.reader.pages.Spot
+import sh.hnet.reader.ui.components.ConnectedChoice
 import sh.hnet.reader.ui.components.EmptyState
 import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.GridFastScroller
@@ -193,27 +188,9 @@ fun ContentsSheet(document: DocumentState, pages: PageColors, bookmarks: Set<Int
 /** Up to this font scale the three toggles fit beside each other (SPEC §10). */
 private const val LARGE_FONT = 1.3f
 
-/** The choice of one of the [parts], as connected toggles; [even]: sharing the width equally, for when their texts are too long for it. */
+/** The choice of one of the [parts]; [even]: sharing the width equally, for when their texts are too long for it. */
 @Composable
-private fun Parts(parts: List<ContentsPart>, chosen: ContentsPart, even: Boolean = false, onChoose: (ContentsPart) -> Unit) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        parts.forEachIndexed { index, part ->
-            ToggleButton(
-                checked = part == chosen,
-                onCheckedChange = { if (it) onChoose(part) },
-                shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    parts.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-                colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                modifier = (if (even) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
-            ) {
-                Text(stringResource(part.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
+private fun Parts(parts: List<ContentsPart>, chosen: ContentsPart, even: Boolean = false, onChoose: (ContentsPart) -> Unit) = ConnectedChoice(parts.map { it to stringResource(it.title) }, chosen, even, onChoose)
 
 // The table of contents
 

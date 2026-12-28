@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.net.Uri
 import android.print.PrintManager
+import android.view.KeyEvent
+import android.view.View
 import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -79,6 +81,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -122,6 +125,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.min
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -165,6 +169,9 @@ private val TOOLBAR_GAP = 12.dp
 
 /** The touch of the title reaches this far over its text, which stays where the siblings' titles are. */
 private val TITLE_INSET = 8.dp
+
+/** Height by width of A4. */
+private const val PAPER_RATIO = 1.4142f
 
 /** How long the system's bars may still show after another window has gone. */
 private const val BARS_SETTLE_MILLIS = 500L
@@ -235,6 +242,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val preferences = (context.applicationContext as ReaderApplication).preferences
     val screenOn by preferences.screenOn.collectAsStateWithLifecycle(true)
     val screenOnMinutes by preferences.screenOnMinutes.collectAsStateWithLifecycle(Preferences.SCREEN_ON_MINUTES)
+    val volumeKeys by preferences.volumeKeys.collectAsStateWithLifecycle(false)
     val leaving = transition.targetState == EnterExitState.PostExit
     // The start screen shows the place the document is left at
     LaunchedEffect(leaving) { if (leaving) model.keepPlace() }
@@ -257,10 +265,20 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val landed by animateFloatAsState(if (flies) 0f else 1f, if (flies) snap() else MaterialTheme.motionScheme.defaultEffectsSpec(), label = "bars")
     val barsAlpha = Modifier.graphicsLayer { alpha = if (flies) 0f else landed }
 
-    Box(Modifier.fillMaxSize().awakeWhileRead(ready && screenOn, screenOnMinutes.minutes)) {
-        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, pages, side, topRoom, Modifier.fillMaxSize()) {
+    val touches = remember { mutableIntStateOf(0) }
+    // Over the page alone: a sheet or a dialog is a window of its own and gets the keys itself (LOGIKA §5h, G4)
+    if (volumeKeys && opened != null && !searching && transition.currentState == EnterExitState.Visible && !leaving) VolumeKeys { isForward, isRepeated ->
+        touches.intValue++
+        // Held down it goes on once the page has arrived
+        if (!isRepeated || !opened.isJumping) ways.turn(isForward)
+    }
+    // Where the page will stand, as far as it is known before the document is open
+    val pageTop = if (model.single == true) paperTop(side, topRoom, bottomRoom) else topRoom
+
+    Box(Modifier.fillMaxSize().awakeWhileRead(ready && screenOn, screenOnMinutes.minutes, touches)) {
+        PageFlight(flights, model.uri.toString(), transition, (model.state as? ReadingState.Ready)?.document, model.state is ReadingState.Failed || model.state is ReadingState.Locked, pages, side, pageTop, Modifier.fillMaxSize()) {
             when (val state = model.state) {
-                is ReadingState.Opening -> PageTheme(dark) { Opening(state.progress, pages.paper.takeIf { model.dark != null }, side, topRoom) }
+                is ReadingState.Opening -> PageTheme(dark) { Opening(state.progress, pages.paper.takeIf { model.dark != null && model.single != null }, side, pageTop) }
                 is ReadingState.Locked -> PasswordDialog(model.name.orEmpty(), state, onOpen = model::unlock, onDismiss = onClose)
                 is ReadingState.Failed -> {
                     val title = stringResource(R.string.title_cannot_open)
@@ -278,7 +296,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                     Box(Modifier.fillMaxSize().beside(strip)) {
                         PageTheme(dark) {
                             DocumentView(
-                                document, pages, strip, bar, bottomRoom, keyboardRoom,
+                                document, model.single == true, pages, strip, bar, bottomRoom, keyboardRoom,
                                 // While the search is open the bars stay
                                 onTap = { if (searching) keyboard?.hide() else model.toggleBars() },
                                 onLink = { link ->
@@ -293,6 +311,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                             PageStates(document, onShow = { error = it })
                         }
                         val settled = transition.currentState == EnterExitState.Visible && !leaving
+                        val asksForMenu by remember(document) { derivedStateOf { document.selection.run { current != null && !isChanging && !isAside } } }
                         fun passOn(to: suspend (String) -> Unit) = scope.launch {
                             val text = document.selection.text() ?: return@launch
                             try {
@@ -306,7 +325,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                         }
                         SelectionMenu(
                             document.selection,
-                            shown = settled && selects && !document.selection.isChanging,
+                            shown = settled && asksForMenu,
                             SelectionActions(
                                 onCopy = {
                                     // The system says itself that something was copied
@@ -390,7 +409,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     (model.state as? ReadingState.Ready)?.document?.let { document ->
         if (choosingPlace) ContentsSheet(document, pages, model.bookmarks, onJump = ways::jump, onBookmark = model::bookmark, onShow = { error = it }, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
         if (choosingResult && searching) ResultsSheet(document.search, onDismiss = { choosingResult = false })
-        if (choosingView) ViewSheet(model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
+        if (choosingView) ViewSheet(model.single == true, if (document.pageCount > 1) model::chooseSingle else null, model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
         if (choosingPage) GoToPageDialog(
             document.currentPage,
             document.pageCount,
@@ -461,6 +480,12 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
         val document = document ?: return
         withdraw()
         scope.launch { document.goBack(motion) }
+    }
+
+    /** A screen or a page on, or back, by a key. */
+    fun turn(isForward: Boolean) {
+        val document = document ?: return
+        scope.launch { document.turnPage(isForward, motion) }
     }
 
     /** There is nothing to go back to any more, or the user is on the way. */
@@ -596,10 +621,36 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
     )
 }
 
-/** The screen doesn't go dark while the document is read: for as long as the user touches it now and then. */
+/** The volume keys: down is on, up is back (LOGIKA §5h, G1). They come here after everything that could want them, before the system changes the volume. */
 @Composable
-private fun Modifier.awakeWhileRead(on: Boolean, time: Duration): Modifier {
-    var touches by remember { mutableIntStateOf(0) }
+private fun VolumeKeys(onPress: (isForward: Boolean, isRepeated: Boolean) -> Unit) {
+    val view = LocalView.current
+    val press by rememberUpdatedState(onPress)
+    DisposableEffect(view) {
+        val listener = View.OnUnhandledKeyEventListener { _, event ->
+            val isForward = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+            if (!isForward && event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return@OnUnhandledKeyEventListener false
+            if (event.action == KeyEvent.ACTION_DOWN) press(isForward, event.repeatCount > 0)
+            true
+        }
+        view.addOnUnhandledKeyEventListener(listener)
+        onDispose { view.removeOnUnhandledKeyEventListener(listener) }
+    }
+}
+
+/** The top of a page of the usual shape shown alone: in the middle of the screen, unless the toolbar or the bar is in the way. */
+@Composable
+private fun paperTop(side: Dp, topRoom: Dp, bottomRoom: Dp): Dp {
+    val window = LocalWindowInfo.current.containerDpSize
+    if (window.width >= window.height) return topRoom
+    val paper = (window.width - side * 2) * PAPER_RATIO
+    return max(topRoom, min((window.height - paper) / 2, window.height - bottomRoom - paper))
+}
+
+/** The screen doesn't go dark while the document is read: for as long as the user touches it now and then. [touched] counts the touches, and what else is one. */
+@Composable
+private fun Modifier.awakeWhileRead(on: Boolean, time: Duration, touched: MutableIntState): Modifier {
+    var touches by touched
     var awake by remember { mutableStateOf(true) }
     // Coming back from another app counts as a touch
     LifecycleStartEffect(Unit) {
@@ -712,7 +763,7 @@ private fun Opening(progress: Float?, paper: Color?, side: Dp, topRoom: Dp) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (paper != null) Canvas(Modifier.fillMaxSize()) {
             val width = size.width - 2 * side.toPx()
-            drawRect(paper, Offset(side.toPx(), topRoom.toPx()), Size(width, width * 1.4142f))
+            drawRect(paper, Offset(side.toPx(), topRoom.toPx()), Size(width, width * PAPER_RATIO))
         }
         if (late) {
             // On a surface of its own: the page under it may be white in the dark theme
@@ -767,8 +818,9 @@ private fun PageStates(document: DocumentState, onShow: (ErrorDetails) -> Unit) 
 private fun PageSurface(document: DocumentState, page: Int) {
     val color = MaterialTheme.colorScheme.surfaceContainer
     Canvas(Modifier.fillMaxSize()) {
-        val rect = document.viewport?.rect(page) ?: return@Canvas
-        drawRect(color, Offset(rect.left.toFloat(), rect.top.toFloat()), Size(rect.width.toFloat(), rect.height.toFloat()))
+        val view = document.viewport ?: return@Canvas
+        val rect = view.rect(page)
+        within(view.slot(page)) { drawRect(color, Offset(rect.left.toFloat(), rect.top.toFloat()), Size(rect.width.toFloat(), rect.height.toFloat())) }
     }
 }
 
