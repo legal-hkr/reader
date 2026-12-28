@@ -24,12 +24,9 @@ sealed interface Work {
 class Demand(val viewport: Viewport, val moving: Boolean, val thumbnails: Thumbnails? = null)
 
 /** The small pictures a grid of pages shows (SPEC §5.5): soft pages [width] pixels wide of the pages [shown], and [ahead] more of them before and after. */
-data class Thumbnails(val shown: IntRange, val width: Int, val ahead: Int) {
+data class Thumbnails(val shown: List<Int>, val width: Int, val ahead: Int) {
     /** Of a document of [count] pages, in the order they are drawn in. */
-    fun pages(count: Int): List<Int> {
-        val seen = shown.toList()
-        return (seen + (1..ahead).flatMap { listOf(shown.last + it, shown.first - it) }).filter { it in 0 until count }
-    }
+    fun pages(count: Int): List<Int> = (shown + (1..ahead).flatMap { listOf(shown.last() + it, shown.first() - it) }).filter { it in 0 until count }
 }
 
 /**

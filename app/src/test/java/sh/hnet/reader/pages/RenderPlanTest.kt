@@ -75,9 +75,9 @@ class RenderPlanTest {
 
     @Test
     fun aGridOfPagesComesAfterWhatTheViewShows() {
-        val grid = Thumbnails(50..55, 340, ahead = 3)
+        val grid = Thumbnails((50..55).toList(), 340, ahead = 3)
         assertEquals(listOf(50, 51, 52, 53, 54, 55, 56, 49, 57, 48, 58, 47), grid.pages(100))
-        assertEquals(listOf(0, 1, 2, 3), Thumbnails(0..1, 340, ahead = 3).pages(4))
+        assertEquals(listOf(0, 1, 2, 3), Thumbnails(listOf(0, 1), 340, ahead = 3).pages(4))
         val work = run(Viewport.at(PageLayout.of(100, 1.4142), frame, Place(10, 0.0, 0.0, 1.0)), thumbnails = grid)
         assertEquals(grid.pages(100), work.filterIsInstance<Work.Draw>().map { it.piece }.filter { it is Piece.Soft && it.width == 340 }.map { it.page })
         val first = work.indexOf(Work.Draw(Piece.Soft(50, 340)))

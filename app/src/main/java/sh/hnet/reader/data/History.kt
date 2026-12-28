@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +24,7 @@ class OpenedDocument(val fingerprint: String, val address: String, val name: Str
 class Removed internal constructor(internal val records: List<DocumentRecord>)
 
 /**
- * The documents opened before and the places they were left at (SPEC §4, LOGIKA §5a). One content is one entry, whatever address it is opened from. With the history off nothing is written. A database that can't be read or written never gets in the way of reading: the document then opens at its beginning. What the user asks for ([remove], [turnOff], [turnOn], [clear]) throws when it can't be done.
+ * The documents opened before and the places they were left at (SPEC §4, LOGIKA §5a). One content is one entry, whatever address it is opened from. With the history off nothing is written. A database that can't be read or written never gets in the way of reading: the document then opens at its beginning. What the user asks for ([mark], [remove], [turnOff], [turnOn], [clear]) throws when it can't be done.
  */
 class History(private val database: () -> DocumentDao, private val grants: FileGrants, private val isOn: suspend () -> Boolean, private val setOn: suspend (Boolean) -> Unit, private val now: () -> Long = System::currentTimeMillis) {
     constructor(context: Context, preferences: Preferences) : this(
@@ -43,9 +44,14 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     private val waiting = ArrayList<DocumentRecord>()
 
     /** The history, the document opened last first. */
-    val entries: Flow<List<DocumentRecord>> = flow { emitAll(documents.listed()) }.retryWhen { _, attempt ->
-        // Followed for as long as the process lives: one failed read mustn't end it
-        emit(emptyList())
+    val entries: Flow<List<DocumentRecord>> = followed(emptyList()) { documents.listed() }
+
+    /** The pages of a document with a bookmark, in order. */
+    fun bookmarks(fingerprint: String): Flow<Set<Int>> = followed(emptySet()) { documents.bookmarks(fingerprint).map { DocumentRecord.pagesOf(it.firstOrNull().orEmpty()) } }
+
+    /** Followed for as long as the process or the document lives: one failed read mustn't end it, it counts as [missing]. */
+    private fun <T> followed(missing: T, query: () -> Flow<T>): Flow<T> = flow { emitAll(query()) }.retryWhen { _, attempt ->
+        emit(missing)
         delay(RETRY_MILLIS * (attempt + 1).coerceAtMost(30))
         true
     }.distinctUntilChanged()
@@ -67,7 +73,9 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         val known = documents.get(document.fingerprint)
         // Another content at the same address: the file was changed, and its entry goes on with it
         val former = documents.at(document.address)?.takeIf { it.fingerprint != document.fingerprint }
-        val record = (known ?: DocumentRecord.of(document.fingerprint, place, current, time)).at(place, current, time)
+        val own = (known ?: DocumentRecord.of(document.fingerprint, place, current, time)).at(place, current, time)
+        // The former entry goes: its bookmarks come over, also to a version read before from elsewhere, unless that one has its own
+        val record = if (own.bookmarks.isEmpty() && former != null) own.withBookmarks(former.bookmarked.filterTo(HashSet()) { it < document.pageCount }) else own
         val entry = when {
             listed -> record.copy(address = document.address, name = document.name, pageCount = document.pageCount, openedAt = time)
             // Lent this time, but the same document has an entry from before
@@ -91,7 +99,14 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         write((documents.get(fingerprint) ?: DocumentRecord.of(fingerprint, Place.START, 0, now())).copy(dark = dark), null)
     }
 
-    /** A document that isn't listed is remembered for its place and look alone: at the beginning, with nothing chosen for it, nothing is left. */
+    /** Puts a bookmark on a [page] of a document or takes it off. */
+    suspend fun mark(fingerprint: String, page: Int, on: Boolean) = changing.withLock {
+        if (!isOn()) return@withLock
+        val record = documents.get(fingerprint) ?: DocumentRecord.of(fingerprint, Place.START, 0, now())
+        write(record.withBookmarks(if (on) record.bookmarked + page else record.bookmarked - page), null)
+    }
+
+    /** A document that isn't listed is remembered for its place, its look and its bookmarks alone: at the beginning, with nothing chosen for it, nothing is left. */
     private suspend fun write(record: DocumentRecord, former: DocumentRecord?) {
         // While Undo is offered it has to know that the document was read back to its beginning
         val isNothing = record.isNothing && waiting.none { it.fingerprint == record.fingerprint }
@@ -128,11 +143,16 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         return Removed(records)
     }
 
-    /** Puts back what was taken out; a document read again meanwhile keeps its newer place. */
+    /** Puts back what was taken out; a document read again meanwhile keeps its newer place, and its bookmarks come back beside the new ones. */
     suspend fun undo(removed: Removed) = change {
         val back = removed.records.mapNotNull { record ->
             val newer = documents.get(record.fingerprint) ?: return@mapNotNull record
-            if (newer.address == null) newer.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt, dark = newer.dark ?: record.dark) else null
+            val marked = newer.withBookmarks(newer.bookmarked + record.bookmarked)
+            when {
+                newer.address == null -> marked.copy(address = record.address, name = record.name, pageCount = record.pageCount, openedAt = record.openedAt, dark = newer.dark ?: record.dark)
+                marked != newer -> marked
+                else -> null
+            }
         }
         documents.put(back, null, MOST_LISTED, MOST)
         settle(removed)

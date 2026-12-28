@@ -98,7 +98,7 @@
     <string name="button_locate_file">Wskaż plik</string>
     <string name="button_clear_history">Wyczyść historię</string>
     <string name="title_clear_history">Wyczyścić historię?</string>
-    <string name="msg_clear_history">Usunięte zostaną: lista dokumentów (%1$s) i miejsca czytania. Same pliki pozostaną bez zmian.</string>
+    <string name="msg_clear_history">Usunięte zostaną: lista dokumentów (%1$s), miejsca czytania i zakładki. Same pliki pozostaną bez zmian.</string>
     <string name="button_clear">Wyczyść</string>
     <string name="msg_empty_history">Tu pojawią się ostatnio otwierane dokumenty</string>
     <string name="msg_history_off">Historia jest wyłączona</string>
@@ -114,13 +114,13 @@
     <string name="desc_history">Dokumenty: %1$s</string>
     <string name="desc_history_off">Wyłączona</string>
     <string name="label_remember_documents">Zapamiętuj dokumenty</string>
-    <string name="desc_remember_documents">Lista otwartych dokumentów i miejsca czytania. Tylko w tym telefonie.</string>
+    <string name="desc_remember_documents">Lista otwartych dokumentów, miejsca czytania i zakładki. Tylko w tym telefonie.</string>
     <string name="msg_history_turned_off">Wyłączono i wyczyszczono historię</string>
-    <string name="desc_reset_history">Lista dokumentów i miejsca czytania pozostaną bez zmian.</string>
-    <string name="msg_reset_history">Lista dokumentów i miejsca czytania pozostaną bez zmian.</string>
+    <string name="desc_reset_history">Lista dokumentów, miejsca czytania i zakładki pozostaną bez zmian.</string>
+    <string name="msg_reset_history">Lista dokumentów, miejsca czytania i zakładki pozostaną bez zmian.</string>
     <string name="title_backup">Kopia zapasowa</string>
     <string name="desc_backup_row">Ustawienia w pliku JSON</string>
-    <string name="msg_backup_intro">Kopia obejmuje ustawienia aplikacji. Nie zawiera historii ani miejsc czytania, bo dostępu do plików nie można przenieść na inny telefon.</string>
+    <string name="msg_backup_intro">Kopia obejmuje ustawienia aplikacji. Nie zawiera historii, miejsc czytania ani zakładek, bo dostępu do plików nie można przenieść na inny telefon.</string>
     <string name="label_create_backup">Utwórz kopię</string>
     <string name="label_last_backup">Ostatnia kopia: %s</string>
     <string name="label_no_backup">Nie utworzono jeszcze kopii</string>
@@ -195,4 +195,13 @@
     <string name="msg_scan_no_search">Ten dokument jest skanem. Nie ma w nim tekstu do przeszukania.</string>
     <string name="menu_search_document">Szukaj w dokumencie</string>
     <string name="desc_old_component_text">Nie działa też wyszukiwanie ani zaznaczanie tekstu.</string>
+
+    <!-- Bookmarks (stage 5a) -->
+    <string name="label_bookmarks">Zakładki</string>
+    <string name="content_description_bookmark_add">Dodaj zakładkę</string>
+    <string name="content_description_bookmark_remove">Usuń zakładkę</string>
+    <string name="content_description_bookmark_on_page">Zakładka na tej stronie</string>
+    <string name="msg_no_bookmarks">Tu pojawią się strony z zakładką</string>
+    <string name="msg_bookmark_removed">Usunięto zakładkę</string>
+    <string name="error_bookmark">Nie udało się zmienić zakładki.</string>
 </resources>

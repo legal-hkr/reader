@@ -19,6 +19,7 @@ private class FakeDao : DocumentDao {
     override suspend fun get(fingerprint: String) = rows.value[fingerprint]
     override suspend fun at(address: String) = rows.value.values.firstOrNull { it.address == address }
     override fun listed(): Flow<List<DocumentRecord>> = rows.map { all -> all.values.filter { it.address != null }.sortedByDescending { it.openedAt } }
+    override fun bookmarks(fingerprint: String): Flow<List<String>> = rows.map { all -> listOfNotNull(all[fingerprint]?.bookmarks) }
     override suspend fun addresses() = rows.value.values.mapNotNull { it.address }
     override suspend fun all() = rows.value.values.toList()
     override suspend fun put(record: DocumentRecord) {
@@ -34,7 +35,8 @@ private class FakeDao : DocumentDao {
     }
 
     override suspend fun keepNewest(count: Int) {
-        rows.value = rows.value.values.sortedByDescending { it.usedAt }.take(count).associateBy { it.fingerprint }
+        val newest = rows.value.values.sortedByDescending { it.usedAt }.take(count).toSet()
+        rows.value = rows.value.filterValues { it in newest || it.bookmarks.isNotEmpty() }
     }
 
     override suspend fun keepListed(count: Int) {
@@ -231,6 +233,80 @@ class HistoryTest {
         assertNull(dao.get("a"))
     }
 
+    private suspend fun bookmarks(fingerprint: String) = history.bookmarks(fingerprint).first().toList()
+
+    @Test
+    fun bookmarksAreKeptInTheOrderOfThePages() = runBlocking {
+        open("a", "1")
+        for (page in listOf(9, 2, 10, 2)) history.mark("a", page, true)
+        assertEquals(listOf(2, 9, 10), bookmarks("a"))
+        history.mark("a", 9, false)
+        history.mark("a", 5, false)
+        assertEquals(listOf(2, 10), bookmarks("a"))
+        // Reading on and opening it from elsewhere leave them alone
+        history.save("a", Place(4, 0.0, 0.0, 1.0), 4)
+        open("a", "moved")
+        assertEquals(listOf(2, 10), bookmarks("a"))
+        assertEquals(emptyList<Int>(), bookmarks("other"))
+    }
+
+    @Test
+    fun aLentFileIsRememberedForItsBookmarks() = runBlocking {
+        open("a", "mail")
+        history.mark("a", 0, true)
+        history.save("a", Place.START, 0)
+        assertEquals(listOf(0), bookmarks("a"))
+        assertEquals(emptyList<String>(), listed())
+        history.mark("a", 0, false)
+        assertNull(dao.get("a"))
+    }
+
+    @Test
+    fun aChangedFileKeepsTheBookmarksItStillHasPagesFor() = runBlocking {
+        open("a", "1")
+        for (page in listOf(3, 9)) history.mark("a", page, true)
+        history.opened(OpenedDocument("changed", "1", "1.pdf", 5), Place.START, 0)
+        assertEquals(listOf(3), bookmarks("changed"))
+        // Its next version was read from a mail before it was saved over this one
+        open("next", "mail", page = 2)
+        open("next", "1", page = 2)
+        assertEquals(listOf(3), bookmarks("next"))
+        assertNull(dao.get("changed"))
+        // One with bookmarks keeps its own
+        open("b", "2")
+        history.mark("b", 1, true)
+        open("b", "1")
+        assertEquals(listOf(1), bookmarks("b"))
+    }
+
+    @Test
+    fun bookmarksGoWithTheEntryAndComeBackWithIt() = runBlocking {
+        open("a", "1")
+        history.mark("a", 3, true)
+        val removed = history.remove("a")
+        assertEquals(emptyList<Int>(), bookmarks("a"))
+        // Still open in an entry of its own, marked there and even listed again
+        history.mark("a", 7, true)
+        open("a", "1")
+        history.undo(removed)
+        assertEquals(listOf(3, 7), bookmarks("a"))
+        val off = history.turnOff()
+        history.mark("a", 1, true)
+        assertEquals(emptyList<DocumentRecord>(), dao.all())
+        history.turnOn()
+        history.undo(off)
+        assertEquals(listOf(3, 7), bookmarks("a"))
+    }
+
+    @Test
+    fun documentsWithBookmarksDoNotGoWithTheOldest() = runBlocking {
+        open("old", "mail", page = 1)
+        history.mark("old", 1, true)
+        repeat(1001) { open("f$it", "mail", page = 1) }
+        assertNull(dao.get("f0"))
+        assertEquals(listOf(1), bookmarks("old"))
+    }
+
     @Test
     fun offMeansNothingIsKept() = runBlocking {
         open("a", "1")
@@ -284,6 +360,8 @@ class HistoryTest {
         assertTrue(runCatching { broken.turnOff() }.isFailure)
         assertEquals(false, on)
         assertTrue(runCatching { broken.clear() }.isFailure)
+        on = true
+        assertTrue(runCatching { broken.mark("a", 1, true) }.isFailure)
     }
 
     @Test

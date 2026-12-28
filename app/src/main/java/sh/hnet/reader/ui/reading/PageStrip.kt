@@ -137,11 +137,12 @@ fun Modifier.beside(room: StripRoom): Modifier = layout { measurable, constraint
  * The document's pages in a strip beside the one that is read (SPEC §6.10.4, board 11b), for finding a page by how it looks: a tap shows a page and leaves the strip where it is, a scroll of the document takes the strip along. When the bars go, the strip grows with its previews up to the edge of the screen (the owner, 26 Dec 2026).
  *
  * @param pages The colors the document's pages are shown in
+ * @param bookmarks The pages with a bookmark
  * @param start The camera's room at the start edge, [top] the one above, [bottom] the system bar's below
  * @param bars How much of the top bar is in, from 0 to 1; read while laying out
  */
 @Composable
-fun PageStrip(document: DocumentState, pages: PageColors, room: StripRoom, start: Dp, top: Dp, bottom: Dp, bars: () -> Float, onTry: (Spot) -> Unit, onClose: () -> Unit) {
+fun PageStrip(document: DocumentState, pages: PageColors, bookmarks: Set<Int>, room: StripRoom, start: Dp, top: Dp, bottom: Dp, bars: () -> Float, onTry: (Spot) -> Unit, onClose: () -> Unit) {
     // The ground the document lies on: another tone than the bars' in both themes (the owner, 26 Dec 2026)
     val color = MaterialTheme.colorScheme.surfaceDim
     val grid = remember(document, document.besideOpenings) { LazyGridState(document.besideFrom ?: (document.aimedPage - 1).coerceAtLeast(0)) }
@@ -204,7 +205,7 @@ fun PageStrip(document: DocumentState, pages: PageColors, room: StripRoom, start
         ) {
             items(document.pageCount) { page ->
                 val current by remember(document, page) { derivedStateOf { document.aimedPage == page } }
-                PageCell(document, pages, page, width, current) {
+                PageCell(document, pages, page, width, current, page in bookmarks) {
                     tapped = page
                     onTry(Spot(page))
                 }

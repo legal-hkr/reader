@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -27,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -67,6 +69,8 @@ sealed interface ReadingMessage {
     data class CopyFailed(val details: String) : ReadingMessage
 
     data class ShareFailed(val details: String) : ReadingMessage
+
+    data class BookmarkFailed(val details: String) : ReadingMessage
 
     /** The document's own address can't be passed on, a copy under [uri] can. */
     data class CopyForOthers(val uri: Uri, val action: DocumentAction) : ReadingMessage
@@ -119,6 +123,12 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     /** Whether the pages are dark: as chosen for this document, else as in Settings (SPEC §6.4). Null until that is known. */
     val dark: Boolean? get() = if (isChoiceKnown) ownDark ?: allDark else null
+
+    /** The pages with a bookmark, in order; null while there can be none: with the history off nothing is kept of a document (LOGIKA §5h, K1). */
+    var bookmarks by mutableStateOf<Set<Int>?>(null)
+        private set
+
+    private var marking: Job? = null
 
     private val sent = Channel<ReadingMessage>(Channel.BUFFERED)
     val messages: Flow<ReadingMessage> = sent.receiveAsFlow()
@@ -328,6 +338,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
+                    followBookmarks()
                     viewModelScope.launch { learnPrintable(document) }
                 } else {
                     app.engine.post { source.close() }
@@ -349,6 +360,8 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     private fun leaveDocument() {
         keeping?.cancel()
+        marking?.cancel()
+        bookmarks = null
         (state as? ReadingState.Ready)?.document?.close()
     }
 
@@ -385,6 +398,37 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         if (place == kept) return
         kept = place
         app.appScope.launch { app.history.save(fingerprint, place, current) }
+    }
+
+    // The bookmarks
+
+    /** What is written is what is shown: they may also go with the history, and come back with Undo. */
+    private fun followBookmarks() {
+        val fingerprint = fingerprint ?: return
+        marking?.cancel()
+        marking = viewModelScope.launch {
+            combine(app.historyOn, app.history.bookmarks(fingerprint)) { on, pages -> pages.takeIf { on == true } }.collect { bookmarks = it }
+        }
+    }
+
+    /** Puts a bookmark on a page or takes it off, also when the screen is left meanwhile; returns what went wrong, if anything did. */
+    suspend fun bookmark(page: Int, on: Boolean): String? {
+        val fingerprint = fingerprint ?: return null
+        return app.appScope.async {
+            try {
+                app.history.mark(fingerprint, page, on)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.describe()
+            }
+        }.await()
+    }
+
+    /** The same from the top bar, where only a failure is told. */
+    fun toggleBookmark(page: Int, on: Boolean) {
+        viewModelScope.launch { bookmark(page, on)?.let { sent.trySend(ReadingMessage.BookmarkFailed(it)) } }
     }
 
     // What More does

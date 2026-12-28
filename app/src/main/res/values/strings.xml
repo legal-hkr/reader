@@ -99,7 +99,7 @@
     <string name="button_locate_file">Locate the file</string>
     <string name="button_clear_history">Clear history</string>
     <string name="title_clear_history">Clear history?</string>
-    <string name="msg_clear_history">This will remove the list of documents (%1$s) and reading positions. The files themselves will stay unchanged.</string>
+    <string name="msg_clear_history">This will remove the list of documents (%1$s), reading positions and bookmarks. The files themselves will stay unchanged.</string>
     <string name="button_clear">Clear</string>
     <string name="msg_empty_history">Recently opened documents will appear here</string>
     <string name="msg_history_off">History is off</string>
@@ -115,13 +115,13 @@
     <string name="desc_history">Documents: %1$s</string>
     <string name="desc_history_off">Off</string>
     <string name="label_remember_documents">Remember documents</string>
-    <string name="desc_remember_documents">The list of opened documents and reading positions. Only on this phone.</string>
+    <string name="desc_remember_documents">The list of opened documents, reading positions and bookmarks. Only on this phone.</string>
     <string name="msg_history_turned_off">History turned off and cleared</string>
-    <string name="desc_reset_history">The list of documents and reading positions stay as they are.</string>
-    <string name="msg_reset_history">The list of documents and reading positions will stay as they are.</string>
+    <string name="desc_reset_history">The list of documents, reading positions and bookmarks stay as they are.</string>
+    <string name="msg_reset_history">The list of documents, reading positions and bookmarks will stay as they are.</string>
     <string name="title_backup">Backup</string>
     <string name="desc_backup_row">Settings in a JSON file</string>
-    <string name="msg_backup_intro">The backup contains the app’s settings. It doesn’t include the history or reading positions, because access to files can’t be moved to another phone.</string>
+    <string name="msg_backup_intro">The backup contains the app’s settings. It doesn’t include the history, reading positions or bookmarks, because access to files can’t be moved to another phone.</string>
     <string name="label_create_backup">Create a backup</string>
     <string name="label_last_backup">Last backup: %s</string>
     <string name="label_no_backup">No backup yet</string>
@@ -196,4 +196,13 @@
     <string name="msg_scan_no_search">This document is a scan. It has no text to search.</string>
     <string name="menu_search_document">Search the document</string>
     <string name="desc_old_component_text">Searching and selecting text don’t work either.</string>
+
+    <!-- Bookmarks (stage 5a) -->
+    <string name="label_bookmarks">Bookmarks</string>
+    <string name="content_description_bookmark_add">Add bookmark</string>
+    <string name="content_description_bookmark_remove">Remove bookmark</string>
+    <string name="content_description_bookmark_on_page">Bookmark on this page</string>
+    <string name="msg_no_bookmarks">Bookmarked pages will appear here</string>
+    <string name="msg_bookmark_removed">Bookmark removed</string>
+    <string name="error_bookmark">Couldn’t change the bookmark.</string>
 </resources>

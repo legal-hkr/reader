@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ButtonGroupDefaults
@@ -39,7 +40,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -76,13 +83,20 @@ import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.ContentsEntry
 import sh.hnet.reader.pages.Spot
 import sh.hnet.reader.ui.components.EmptyState
+import sh.hnet.reader.ui.components.ErrorDetails
 import sh.hnet.reader.ui.components.GridFastScroller
+import sh.hnet.reader.ui.components.SETTINGS_ROW_GAP
+import sh.hnet.reader.ui.components.SwipeToRemove
 import sh.hnet.reader.ui.components.TooltipIconButton
+import sh.hnet.reader.ui.components.groupShapes
+import sh.hnet.reader.ui.components.reportFailure
+import sh.hnet.reader.ui.components.settingsRowColors
 
-/** The parts of the sheet; bookmarks come in a later stage. */
+/** The parts of the sheet. */
 enum class ContentsPart(val title: Int) {
     CONTENTS(R.string.label_contents),
     PAGES(R.string.label_pages),
+    BOOKMARKS(R.string.label_bookmarks),
 }
 
 /** The least of the document that stays in sight over the sheet. */
@@ -90,18 +104,21 @@ internal val OVER_SHEET = 56.dp
 internal val OVER_SHEET_LANDSCAPE = 24.dp
 
 /**
- * The ways to a place in the document (SPEC §6.10): its table of contents and its pages, chosen at the sheet's bottom edge, where the toolbar was. Opened with the contents when the document has them, later with the part used last.
+ * The ways to a place in the document (SPEC §6.10): its table of contents, its pages and those with a bookmark, chosen at the sheet's bottom edge, where the toolbar was. Opened with the contents when the document has them, later with the part used last.
  *
  * @param pages The colors the document's pages are shown in
+ * @param bookmarks The pages with a bookmark; null with the history off, when there are none and their part is left out
  * @param onJump A place was chosen; the sheet is on its way out
+ * @param onBookmark Puts a bookmark on a page or takes it off; returns what went wrong, if anything did, and [onShow] shows it
  * @param onBeside The pages are wanted beside the page, the sheet is on its way out too; null where there is no room for them
  */
 @Composable
-fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> Unit, onBeside: (() -> Unit)?, onDismiss: () -> Unit) {
+fun ContentsSheet(document: DocumentState, pages: PageColors, bookmarks: Set<Int>?, onJump: (Spot) -> Unit, onBookmark: suspend (Int, Boolean) -> String?, onShow: (ErrorDetails) -> Unit, onBeside: (() -> Unit)?, onDismiss: () -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
-    val part = document.part ?: if (document.contents?.isEmpty == true) ContentsPart.PAGES else ContentsPart.CONTENTS
+    val choices = if (bookmarks == null) ContentsPart.entries - ContentsPart.BOOKMARKS else ContentsPart.entries
+    val part = document.part?.takeIf { it in choices } ?: if (document.contents?.isEmpty == true) ContentsPart.PAGES else ContentsPart.CONTENTS
     // Once: the rows can still be tapped while the sheet goes down
     var chosen by remember { mutableStateOf(false) }
     fun choose(action: () -> Unit) {
@@ -111,6 +128,25 @@ fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> 
         scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
     }
     val jump: (Spot) -> Unit = { choose { onJump(it) } }
+    // Its own: the screen's messages lie under the sheet
+    val snackbars = remember { SnackbarHostState() }
+    val removed = stringResource(R.string.msg_bookmark_removed)
+    val undo = stringResource(R.string.button_undo)
+    val notChanged = stringResource(R.string.error_bookmark)
+    val show = stringResource(R.string.button_show)
+    /** Whether it could be done; if not, that is told here. */
+    suspend fun mark(page: Int, on: Boolean): Boolean {
+        val problem = onBookmark(page, on) ?: return true
+        scope.reportFailure(snackbars, notChanged, problem, show, onShow)
+        return false
+    }
+    fun remove(page: Int) {
+        scope.launch {
+            if (!mark(page, false)) return@launch
+            snackbars.currentSnackbarData?.dismiss()
+            if (snackbars.showSnackbar(removed, actionLabel = undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) mark(page, true)
+        }
+    }
     val statusBar = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,36 +160,42 @@ fun ContentsSheet(document: DocumentState, pages: PageColors, onJump: (Spot) -> 
                 Text(stringResource(part.title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).semantics { heading() })
                 if (part == ContentsPart.PAGES && onBeside != null) TooltipIconButton(R.drawable.ic_left_panel_open, stringResource(R.string.tooltip_pages_beside), { choose(onBeside) })
                 // On its side the phone has no height to spare (SPEC §6.5)
-                if (landscape) Parts(part) { document.part = it }
+                if (landscape) Parts(choices, part) { document.part = it }
             }
             val fadeIn = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec())
             val fadeOut = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
             // Each part comes back scrolled and unfolded as it was left
             val parts = rememberSaveableStateHolder()
-            AnimatedContent(part, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn togetherWith fadeOut }, label = "part") { shown ->
-                parts.SaveableStateProvider(shown) {
-                    when (shown) {
-                        ContentsPart.CONTENTS -> {
-                            val contents = document.contents
-                            when {
-                                contents == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ContainedLoadingIndicator() }
-                                contents.isEmpty -> EmptyState(R.drawable.ic_toc, stringResource(R.string.msg_no_contents))
-                                else -> ContentsList(contents, remember(contents) { document.currentEntry }, jump)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedContent(part, Modifier.fillMaxSize(), transitionSpec = { fadeIn togetherWith fadeOut }, label = "part") { shown ->
+                    parts.SaveableStateProvider(shown) {
+                        when (shown) {
+                            ContentsPart.CONTENTS -> {
+                                val contents = document.contents
+                                when {
+                                    contents == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ContainedLoadingIndicator() }
+                                    contents.isEmpty -> EmptyState(R.drawable.ic_toc, stringResource(R.string.msg_no_contents))
+                                    else -> ContentsList(contents, remember(contents) { document.currentEntry }, jump)
+                                }
                             }
+                            ContentsPart.PAGES -> PagesGrid(document, pages, bookmarks.orEmpty(), jump)
+                            ContentsPart.BOOKMARKS -> if (bookmarks.isNullOrEmpty()) EmptyState(R.drawable.ic_bookmark_outlined, stringResource(R.string.msg_no_bookmarks)) else BookmarksList(document, pages, bookmarks.toList(), jump, ::remove)
                         }
-                        ContentsPart.PAGES -> PagesGrid(document, pages, jump)
                     }
                 }
+                SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter)) { data -> Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp)) }
             }
-            if (!landscape) Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { Parts(part) { document.part = it } }
+            if (!landscape) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) { Parts(choices, part, even = LocalDensity.current.fontScale > LARGE_FONT) { document.part = it } }
         }
     }
 }
 
-/** The choice of the part, as connected toggles. */
+/** Up to this font scale the three toggles fit beside each other (SPEC §10). */
+private const val LARGE_FONT = 1.3f
+
+/** The choice of one of the [parts], as connected toggles; [even]: sharing the width equally, for when their texts are too long for it. */
 @Composable
-private fun Parts(chosen: ContentsPart, onChoose: (ContentsPart) -> Unit) {
-    val parts = ContentsPart.entries
+private fun Parts(parts: List<ContentsPart>, chosen: ContentsPart, even: Boolean = false, onChoose: (ContentsPart) -> Unit) {
     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         parts.forEachIndexed { index, part ->
             ToggleButton(
@@ -165,9 +207,9 @@ private fun Parts(chosen: ContentsPart, onChoose: (ContentsPart) -> Unit) {
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
                 colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.RadioButton },
+                modifier = (if (even) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).semantics { role = Role.RadioButton },
             ) {
-                Text(stringResource(part.title), maxLines = 1)
+                Text(stringResource(part.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -233,7 +275,7 @@ private val GRID_SIDE = 16.dp
 
 /** The document's pages as small pictures (SPEC §6.10.2), opened with the current one in the second row. */
 @Composable
-private fun PagesGrid(document: DocumentState, colors: PageColors, onJump: (Spot) -> Unit) {
+private fun PagesGrid(document: DocumentState, colors: PageColors, bookmarks: Set<Int>, onJump: (Spot) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxWidth - GRID_SIDE * 2
         val columns = ((room + CELL_GAP) / (CELL + CELL_GAP)).toInt().coerceAtLeast(1)
@@ -250,10 +292,36 @@ private fun PagesGrid(document: DocumentState, colors: PageColors, onJump: (Spot
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(document.pageCount) { page -> PageCell(document, colors, page, width, current = page == current) { onJump(Spot(page)) } }
+            items(document.pageCount) { page -> PageCell(document, colors, page, width, current = page == current, bookmarked = page in bookmarks) { onJump(Spot(page)) } }
         }
         val pages = document.pageCount
         val label = stringResource(R.string.label_number_of)
         GridFastScroller(grid, pages, { label.format(it + 1, pages) }, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+// The bookmarks
+
+/** The [bookmarked] pages in their order (SPEC §6.10.3), named by the section they are in; in a document without contents by their number alone (LOGIKA §5h, K3). */
+@Composable
+private fun BookmarksList(document: DocumentState, colors: PageColors, bookmarked: List<Int>, onJump: (Spot) -> Unit, onRemove: (Int) -> Unit) {
+    val list = rememberLazyListState()
+    val width = shownThumbnails(document, list, with(LocalDensity.current) { ROW_PAGE_WIDTH.roundToPx() }, ahead = 0) { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Int } }
+    val label = stringResource(R.string.content_description_bookmark_remove)
+    LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), modifier = Modifier.fillMaxSize()) {
+        itemsIndexed(bookmarked, key = { _, page -> page }) { index, page ->
+            val shapes = groupShapes(index, bookmarked.size)
+            val section = remember(document.contents, page) { document.sectionOf(page) }
+            val number = stringResource(R.string.label_page, page + 1)
+            SwipeToRemove(shapes.shape, label, onRemove = { onRemove(page) }, Modifier.animateItem().padding(bottom = if (index < bookmarked.lastIndex) SETTINGS_ROW_GAP else 0.dp)) {
+                SegmentedListItem(
+                    onClick = { onJump(Spot(page)) },
+                    shapes = shapes,
+                    colors = settingsRowColors(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    leadingContent = { RowPage(document, colors, page, width) },
+                    supportingContent = section?.let { { Text(number, maxLines = 1) } },
+                ) { Text(section ?: number, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+        }
     }
 }

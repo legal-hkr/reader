@@ -154,6 +154,7 @@ import sh.hnet.reader.ui.components.ErrorDetailsDialog
 import sh.hnet.reader.ui.components.Flights
 import sh.hnet.reader.ui.components.StatusCard
 import sh.hnet.reader.ui.components.TooltipIconButton
+import sh.hnet.reader.ui.components.TooltipIconToggleButton
 import sh.hnet.reader.ui.components.reportFailure
 
 /** The floating toolbar's place under the last page: 64 dp of it, 12 dp under and 20 dp above. */
@@ -335,13 +336,13 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         // They slide with the system's bars, without fading (SPEC §6.14)
         val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
         val stripShows by remember(strip) { derivedStateOf { strip.part() > 0f } }
-        if (opened != null && (strip.isOpen || stripShows)) PageStrip(opened, pages, strip, startRoom, room.calculateTopPadding(), bottomRoom, bar.part, onTry = ways::tryPage, onClose = opened::closeBeside)
+        if (opened != null && (strip.isOpen || stripShows)) PageStrip(opened, pages, model.bookmarks.orEmpty(), strip, startRoom, room.calculateTopPadding(), bottomRoom, bar.part, onTry = ways::tryPage, onClose = opened::closeBeside)
         AnimatedVisibility(visible = barsShown, barsAlpha, enter = slideInVertically(slide) { -it }, exit = slideOutVertically(slide) { -it }) {
             val edges = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
             val fadeIn = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec())
             val fadeOut = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec())
             AnimatedContent(search.takeIf { searching }, transitionSpec = { fadeIn togetherWith fadeOut }, label = "search") { open ->
-                if (open != null) SearchTopBar(open, edges) else ReadingTopBar(model.name.orEmpty(), opened, edges, onClose, onChoosePage = { choosingPage = true })
+                if (open != null) SearchTopBar(open, edges) else ReadingTopBar(model.name.orEmpty(), opened, model.bookmarks, edges, onClose, onChoosePage = { choosingPage = true }, onBookmark = model::toggleBookmark)
             }
         }
         // In the middle of the screen also when the strip is open, over it if there is no other room (the owner, 26 Dec 2026)
@@ -387,7 +388,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     }
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
-        if (choosingPlace) ContentsSheet(document, pages, onJump = ways::jump, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
+        if (choosingPlace) ContentsSheet(document, pages, model.bookmarks, onJump = ways::jump, onBookmark = model::bookmark, onShow = { error = it }, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
         if (choosingResult && searching) ResultsSheet(document.search, onDismiss = { choosingResult = false })
         if (choosingView) ViewSheet(model.dark == true, model::chooseDark, onDismiss = { choosingView = false })
         if (choosingPage) GoToPageDialog(
@@ -558,6 +559,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
             is ReadingMessage.CopySaved -> say(R.string.msg_copy_saved)
             is ReadingMessage.CopyFailed -> fail(R.string.error_copy_not_saved, message.details)
             is ReadingMessage.ShareFailed -> fail(R.string.error_share_failed, message.details)
+            is ReadingMessage.BookmarkFailed -> fail(R.string.error_bookmark, message.details)
             is ReadingMessage.CopyForOthers -> hand(message.uri, message.action) { fail(R.string.error_share_failed, it.describe()) }
         }
     }
@@ -619,7 +621,7 @@ private fun Modifier.awakeWhileRead(on: Boolean, time: Duration): Modifier {
 }
 
 @Composable
-private fun ReadingTopBar(name: String, document: DocumentState?, insets: WindowInsets, onClose: () -> Unit, onChoosePage: () -> Unit) {
+private fun ReadingTopBar(name: String, document: DocumentState?, bookmarks: Set<Int>?, insets: WindowInsets, onClose: () -> Unit, onChoosePage: () -> Unit, onBookmark: (Int, Boolean) -> Unit) {
     TopAppBar(
         title = {
             Column {
@@ -629,6 +631,13 @@ private fun ReadingTopBar(name: String, document: DocumentState?, insets: Window
             }
         },
         navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onClose) },
+        // The state of the page named in the line (SPEC §6.2.2); with the history off there are no bookmarks
+        actions = {
+            if (document == null || document.pageCount == 1 || bookmarks == null) return@TopAppBar
+            val page = document.currentPage
+            val on = page in bookmarks
+            TooltipIconToggleButton(if (on) R.drawable.ic_bookmark else R.drawable.ic_bookmark_outlined, stringResource(if (on) R.string.content_description_bookmark_remove else R.string.content_description_bookmark_add), on, { onBookmark(page, it) })
+        },
         windowInsets = insets,
         // One step above the siblings' bars: here they lie on paper (SPEC §5.2)
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),

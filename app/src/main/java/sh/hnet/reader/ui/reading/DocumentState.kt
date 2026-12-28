@@ -318,7 +318,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         drawn
         if (!wantsDark) return null
         val visible = viewport?.visiblePages() ?: return null
-        val others = if (onlyVisible) emptyList() else thumbnails?.shown?.toList().orEmpty() + listOf(visible.last + 1, visible.first - 1)
+        val others = if (onlyVisible) emptyList() else thumbnails?.shown.orEmpty() + listOf(visible.last + 1, visible.first - 1)
         return (visible + others).firstOrNull { page -> if (page in looks) (looksFrom[page] ?: Int.MAX_VALUE) * 3L / 2 < softWidth && picture(Piece.Soft(page, softWidth)) != null else soft(page) != null }
     }
 
@@ -354,6 +354,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         looksFrom[page] = soft.width
     }
 
+    /** The section a page is in, by the entry of the contents read at the reading line when the page has just been opened; null without one. */
+    fun sectionOf(page: Int): String? = contents?.run { at(Spot(page, READING_LINE))?.let { entries[it].title }?.takeIf { it.isNotBlank() } }
+
     /** The pages a [grid] shows; null when it is gone. */
     fun showThumbnails(grid: Any, shown: Thumbnails?) {
         if (shown == null) grids.remove(grid) else grids[grid] = shown
@@ -368,7 +371,7 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** Opens the strip where the grid of the contents sheet stands: with the current page second when that one is seen there. */
     fun openBeside() {
         val seen = thumbnails?.shown
-        besideFrom = seen?.first?.takeIf { currentPage !in seen }
+        besideFrom = seen?.firstOrNull()?.takeIf { currentPage !in seen }
         besideOpenings++
         beside = true
     }

@@ -18,6 +18,7 @@ import sh.hnet.reader.pages.Place
  *
  * @param current The page the reading screen named, which covered most of the screen; [page] is the one under the top bar
  * @param dark Dark pages chosen for this document alone; null when it follows Settings
+ * @param bookmarks The pages with a bookmark: their indexes in order, with commas between them. Nothing else of them is written
  * @param usedAt When it was last read, [openedAt] when it was last opened, which orders the history
  */
 @Entity(tableName = "documents")
@@ -34,15 +35,23 @@ data class DocumentRecord(
     @ColumnInfo(defaultValue = "0") val current: Int = 0,
     @ColumnInfo(defaultValue = "0") val openedAt: Long = 0,
     val dark: Boolean? = null,
+    @ColumnInfo(defaultValue = "") val bookmarks: String = "",
 ) {
     val place: Place get() = Place(page, down, across, zoom)
 
-    /** Neither an entry nor a place other than the beginning, nor pages of its own look. */
-    val isNothing: Boolean get() = address == null && place == Place.START && dark == null
+    /** The pages with a bookmark, in order. */
+    val bookmarked: Set<Int> get() = pagesOf(bookmarks)
+
+    /** Neither an entry nor a place other than the beginning, nor pages of its own look, nor a bookmark. */
+    val isNothing: Boolean get() = address == null && place == Place.START && dark == null && bookmarks.isEmpty()
 
     fun at(place: Place, current: Int, now: Long) = copy(page = place.page, down = place.down, across = place.across, zoom = place.zoom, current = current, usedAt = now)
 
+    fun withBookmarks(pages: Set<Int>) = copy(bookmarks = pages.sorted().joinToString(","))
+
     companion object {
+        fun pagesOf(bookmarks: String): Set<Int> = bookmarks.split(',').mapNotNullTo(LinkedHashSet()) { it.toIntOrNull() }
+
         fun of(fingerprint: String, place: Place, current: Int, now: Long) = DocumentRecord(fingerprint, place.page, place.down, place.across, place.zoom, now, current = current)
     }
 }
@@ -57,6 +66,10 @@ interface DocumentDao {
 
     @Query("SELECT * FROM documents WHERE address IS NOT NULL ORDER BY openedAt DESC")
     fun listed(): Flow<List<DocumentRecord>>
+
+    /** Empty when nothing is known of the document. */
+    @Query("SELECT bookmarks FROM documents WHERE fingerprint = :fingerprint")
+    fun bookmarks(fingerprint: String): Flow<List<String>>
 
     @Query("SELECT address FROM documents WHERE address IS NOT NULL")
     suspend fun addresses(): List<String>
@@ -73,7 +86,8 @@ interface DocumentDao {
     @Query("DELETE FROM documents")
     suspend fun clear()
 
-    @Query("DELETE FROM documents WHERE fingerprint NOT IN (SELECT fingerprint FROM documents ORDER BY usedAt DESC LIMIT :count)")
+    /** A document with bookmarks never goes: they were put there on purpose. */
+    @Query("DELETE FROM documents WHERE bookmarks = '' AND fingerprint NOT IN (SELECT fingerprint FROM documents ORDER BY usedAt DESC LIMIT :count)")
     suspend fun keepNewest(count: Int)
 
     @Query("UPDATE documents SET address = NULL, name = NULL WHERE address IS NOT NULL AND fingerprint NOT IN (SELECT fingerprint FROM documents WHERE address IS NOT NULL ORDER BY openedAt DESC LIMIT :count)")
@@ -90,7 +104,7 @@ interface DocumentDao {
 }
 
 /** What the app remembers of documents. Never backed up by the system. */
-@Database(entities = [DocumentRecord::class], version = 3, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
+@Database(entities = [DocumentRecord::class], version = 4, autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
 abstract class ReaderDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
 }

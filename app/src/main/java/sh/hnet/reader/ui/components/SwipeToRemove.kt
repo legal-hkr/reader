@@ -36,8 +36,9 @@ fun SwipeToRemove(shape: Shape, label: String, onRemove: () -> Unit, modifier: M
     val dismiss = rememberSwipeToDismissBoxState()
     // Removed, until the list drops the row a frame or two later: kept out of sight rather than springing back
     var removed by remember { mutableStateOf(false) }
-    LaunchedEffect(dismiss.currentValue) {
-        if (dismiss.currentValue != SwipeToDismissBoxValue.Settled) {
+    // Not currentValue: that changes half way, with the finger still down. A row gone from under it leaves the rest of the gesture to what is around it, and a bottom sheet takes it for a swipe that closes it
+    LaunchedEffect(dismiss.settledValue) {
+        if (dismiss.settledValue != SwipeToDismissBoxValue.Settled) {
             removed = true
             onRemove()
             // Saved per key: a row put back by Undo would remove itself again
