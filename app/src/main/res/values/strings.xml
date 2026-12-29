@@ -209,10 +209,9 @@
     <!-- One page and volume keys (stage 5b) -->
     <string name="label_view_continuous">Continuous</string>
     <string name="label_view_single">Single page</string>
-    <string name="label_new_documents_view">View for new documents</string>
+    <string name="label_page_view">Page view</string>
     <string name="desc_reading_single">Single-page view</string>
     <string name="label_volume_keys">Volume keys turn pages</string>
-    <string name="desc_volume_keys">In the continuous view, they scroll by one screen.</string>
 
     <!-- Cropped margins (stage 5c) -->
     <string name="label_cut_margins">Crop margins</string>

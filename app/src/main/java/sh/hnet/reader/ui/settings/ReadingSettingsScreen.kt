@@ -40,7 +40,7 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
         val minutes = screenOnMinutes ?: return@SettingsPage
         SettingsGroup {
             row { shapes ->
-                SettingsChoiceRow(shapes, stringResource(R.string.label_new_documents_view), viewChoices(), single, onChoose = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setSinglePage(it) } } })
+                SettingsChoiceRow(shapes, stringResource(R.string.label_page_view), viewChoices(), single, onChoose = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setSinglePage(it) } } })
             }
             row { shapes ->
                 SettingsSwitchRow(shapes, R.drawable.ic_dark_mode, stringResource(R.string.label_dark_pages), dark, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setDarkPages(it) } } }, supporting = stringResource(R.string.desc_dark_pages_all))
@@ -65,7 +65,7 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
         }
         SettingsGroup {
             row { shapes ->
-                SettingsSwitchRow(shapes, R.drawable.ic_volume_up, stringResource(R.string.label_volume_keys), keys, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setVolumeKeys(it) } } }, supporting = stringResource(R.string.desc_volume_keys))
+                SettingsSwitchRow(shapes, R.drawable.ic_volume_up, stringResource(R.string.label_volume_keys), keys, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setVolumeKeys(it) } } })
             }
         }
         // The one place that says what is missing on a phone without the newest component
