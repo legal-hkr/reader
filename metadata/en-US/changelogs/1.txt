@@ -1,4 +1,10 @@
 v0.1.0
 
-In development:
-- The app’s frame and the first settings pages
+First version:
+- Continuous and single-page views, dark pages, cropped margins
+- Contents, page previews, bookmarks and links
+- Search with a list of results, selecting and copying text
+- Highlighter, pen and text, saved in the PDF itself; deleted annotations are removed from the file
+- Recent documents that open where you left off
+- Password-protected files, printing and sharing
+- No permissions, no Internet access

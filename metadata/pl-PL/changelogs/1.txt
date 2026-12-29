@@ -1,0 +1,10 @@
+v0.1.0
+
+Pierwsza wersja:
+- Widok ciągły i widok jednej strony, ciemne strony, przycinanie marginesów
+- Spis treści, podgląd stron, zakładki i linki
+- Wyszukiwanie z listą wyników, zaznaczanie i kopiowanie tekstu
+- Zakreślacz, pióro i tekst zapisywane w samym pliku PDF; usunięte adnotacje znikają z pliku
+- Ostatnie dokumenty z zapamiętanym miejscem czytania
+- Pliki chronione hasłem, drukowanie i udostępnianie
+- Bez uprawnień i bez dostępu do Internetu

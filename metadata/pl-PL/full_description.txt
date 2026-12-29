@@ -1,0 +1,34 @@
+Czytnik to prywatna aplikacja do czytania plików PDF na Androidzie. Nie prosi o żadne uprawnienia, nawet o dostęp do Internetu czy do plików, i widzi tylko otwarte w niej dokumenty. Bez konta, bez reklam, bez analityki.
+
+Czytanie:
+- Widok ciągły i widok jednej strony, w pionie i w poziomie
+- Ciemne strony: jasny papier staje się ciemny, a zdjęcia zachowują swoje kolory
+- Przycinanie marginesów, dzięki któremu tekst jest większy
+- Dopasowanie kolumny tekstu do ekranu podwójnym dotknięciem
+- Pełny ekran po dotknięciu, szybkie przewijanie, zmiana stron przyciskami głośności i ekran, który nie gaśnie podczas czytania
+
+Nawigacja i wyszukiwanie:
+- Spis treści, podgląd stron i zakładki; podgląd może być widoczny obok strony
+- Linki wewnątrz dokumentu z możliwością powrotu; adresy internetowe są pokazywane w całości przed otwarciem
+- Wyszukiwanie w całym dokumencie z listą wyników
+- Zaznaczanie i kopiowanie tekstu, z wierszami połączonymi z powrotem w akapity
+
+Adnotacje:
+- Zakreślacz w czterech kolorach, pióro w trzech grubościach i tekst w trzech rozmiarach
+- Gumka, przenoszenie i zmienianie adnotacji, cofanie i ponawianie
+- Zapis w samym pliku PDF, więc adnotacje widać też w innych aplikacjach
+- Usunięte adnotacje znikają z pliku, a nie tylko z widoku; usunięcie wszystkich własnych adnotacji przywraca pierwotny wygląd stron
+- Zmienianie zakreśleń i rysunków z innych programów
+
+Dokumenty:
+- Ostatnie dokumenty otwierają się w miejscu, w którym przerwano czytanie; historię można wyczyścić albo wyłączyć
+- Pliki chronione hasłem; hasła nigdy nie są zapamiętywane
+- Drukowanie, udostępnianie, zapisywanie kopii i szczegóły dokumentu
+- Otwieranie plików z innych aplikacji, także udostępnionych
+
+A także:
+- Kopia zapasowa ustawień w wybranym pliku
+- Język polski lub angielski, niezależnie od języka systemu
+- Wygląd Material 3 Expressive w kolorach systemu
+
+Wyszukiwanie, zaznaczanie tekstu, dopasowanie kolumn i pliki chronione hasłem wymagają Androida 15 albo Androida 14 z najnowszymi aktualizacjami systemu. Adnotacje wymagają nowszej wersji systemowego składnika do obsługi dokumentów, dostarczanej z aktualizacjami systemu.
