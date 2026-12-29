@@ -8,6 +8,7 @@ import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
 import sh.hnet.reader.structure.DocumentInfo
+import sh.hnet.reader.structure.PageHighlight
 import sh.hnet.reader.structure.PdfGuide
 import sh.hnet.reader.structure.PdfStructure
 
@@ -32,6 +33,15 @@ class DocumentGuide(private val file: DocumentFile, password: String?, private v
     suspend fun links(page: Int): List<PageLink> = withContext(reading) { guide?.links(page).orEmpty() }
 
     suspend fun pictures(page: Int): List<PageBox> = withContext(reading) { guide?.pictures(page).orEmpty() }
+
+    /** The highlights of a page, also those of other programs. */
+    suspend fun highlights(page: Int): List<PageHighlight> = withContext(reading) { guide?.highlights(page).orEmpty() }
+
+    /** Whether annotations can be written into the file: not into one whose tables don't say where everything is, nor into one protected in a way the app doesn't know. */
+    suspend fun canBeWritten(): Boolean = withContext(reading) { structure?.isSound == true }
+
+    /** Whether anybody has signed it electronically. */
+    suspend fun isSigned(): Boolean = withContext(reading) { guide?.isSigned() == true }
 
     fun close() {
         scope.launch(reading) { file.close() }

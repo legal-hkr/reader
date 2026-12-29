@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupTest {
-    private val backup = BackupFile(appVersion = "0.1.0", appVersionCode = 1, createdAt = "2026-12-25T14:00:00Z", settings = BackupSettings(singlePage = true, darkPages = true, volumeKeys = true, screenOn = false, screenOnMinutes = 4, history = true))
+    private val backup = BackupFile(appVersion = "0.1.0", appVersionCode = 1, createdAt = "2026-12-25T14:00:00Z", settings = BackupSettings(singlePage = true, darkPages = true, volumeKeys = true, screenOn = false, screenOnMinutes = 4, highlighter = "blue", history = true))
 
     @Test
     fun comesBackAsItWas() = assertEquals(BackupCheck.Valid(backup), Backup.check(Backup.encode(backup)))

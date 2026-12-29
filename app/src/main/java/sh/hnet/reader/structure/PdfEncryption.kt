@@ -1,6 +1,7 @@
 package sh.hnet.reader.structure
 
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -15,6 +16,17 @@ class PdfEncryption private constructor(private val key: ByteArray, private val 
     fun decryptString(bytes: ByteArray, number: Int, generation: Int): ByteArray = decrypt(strings, bytes, number, generation)
 
     fun decryptStream(bytes: ByteArray, number: Int, generation: Int): ByteArray = decrypt(streams, bytes, number, generation)
+
+    fun encryptString(bytes: ByteArray, number: Int, generation: Int): ByteArray = encrypt(strings, bytes, number, generation)
+
+    fun encryptStream(bytes: ByteArray, number: Int, generation: Int): ByteArray = encrypt(streams, bytes, number, generation)
+
+    private fun encrypt(method: Method, bytes: ByteArray, number: Int, generation: Int): ByteArray = when (method) {
+        Method.NONE -> bytes
+        Method.RC4 -> rc4(objectKey(number, generation, aes = false), bytes)
+        Method.AES -> sealed(objectKey(number, generation, aes = true), bytes)
+        Method.AES_256 -> sealed(key, bytes)
+    }
 
     private fun decrypt(method: Method, bytes: ByteArray, number: Int, generation: Int): ByteArray = when (method) {
         Method.NONE -> bytes
@@ -180,6 +192,15 @@ class PdfEncryption private constructor(private val key: ByteArray, private val 
             val plain = aesBlocks(key, bytes.copyOf(16), bytes.copyOfRange(16, 16 + length))
             val padding = plain.last().toInt()
             return if (padding in 1..16) plain.copyOf(plain.size - padding) else plain
+        }
+
+        /** The start value, a new one each time, stands before what it begins. */
+        private fun sealed(key: ByteArray, bytes: ByteArray): ByteArray {
+            val start = ByteArray(16).also(SecureRandom()::nextBytes)
+            return start + Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(start))
+                doFinal(bytes)
+            }
         }
 
         private fun aesBlocks(key: ByteArray, start: ByteArray, bytes: ByteArray): ByteArray = Cipher.getInstance("AES/CBC/NoPadding").run {

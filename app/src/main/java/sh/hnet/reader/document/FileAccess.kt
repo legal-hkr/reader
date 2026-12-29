@@ -18,12 +18,14 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
@@ -158,10 +160,28 @@ class FileAccess(private val context: Context) {
         try {
             val output = context.contentResolver.openOutputStream(target, "wt") ?: throw IOException("The provider gave no file")
             output.use { file.writeTo(it, onProgress) }
+            requireWhole(target, file.size, orShorter = true)
         } catch (e: Exception) {
             if (new) withContext(NonCancellable) { delete(target) }
             throw e
         }
+    }
+
+    /** Some providers don't cut the file they write over: the end of what was there would stay after the document. Those that give only a stream can't be asked. [orShorter]: a shorter one is taken for one that is still on its way. */
+    suspend fun requireWhole(target: Uri, size: Long, orShorter: Boolean = false) {
+        repeat(WHOLE_TRIES) {
+            val written = try {
+                context.contentResolver.openFileDescriptor(target, "r")?.use { it.statSize }
+            } catch (_: Exception) {
+                // Some give a file only to be written
+                null
+            }
+            if (written == null || written < 0 || written == size) return
+            if (orShorter && written < size) return
+            // What went through a pipe may still be on its way
+            delay(WHOLE_MILLIS)
+        }
+        throw IOException("The file doesn't have $size bytes")
     }
 
     /** Whether the document is already there. */
@@ -183,7 +203,7 @@ class FileAccess(private val context: Context) {
     }
 
     /** False also when that can't be told. */
-    private fun isEmpty(target: Uri): Boolean = try {
+    fun isEmpty(target: Uri): Boolean = try {
         // A cloud drive may give a pipe, which has no size; then it is what the drive says
         val size = context.contentResolver.openFileDescriptor(target, "r")?.use { it.statSize }?.takeIf { it >= 0 }
             ?: context.contentResolver.query(target, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
@@ -203,6 +223,21 @@ class FileAccess(private val context: Context) {
             val open = DocumentFile(target)
             if (openPdf(open).use { it.pageCount } != pages) throw IOException("Not all pages were written")
             return open
+        } catch (e: Exception) {
+            target.close()
+            throw e
+        }
+    }
+
+    /** A copy of [file] with [more] written after it, only for this screen. Where it is kept is as with [withoutPassword]. */
+    suspend fun workingCopy(file: DocumentFile, more: (OutputStream) -> Unit): DocumentFile {
+        val target = if (file.size > MEMORY_LIMIT) namelessFile() else memoryFile()
+        try {
+            // Over a borrowed descriptor: not closed here
+            val out = FileOutputStream(target.fileDescriptor)
+            file.writeTo(out) {}
+            more(out)
+            return DocumentFile(target)
         } catch (e: Exception) {
             target.close()
             throw e
@@ -301,6 +336,8 @@ class FileAccess(private val context: Context) {
 
     private companion object {
         const val MEMORY_LIMIT = 64L shl 20
+        const val WHOLE_TRIES = 10
+        const val WHOLE_MILLIS = 500L
 
         /** What doesn't answer in this time isn't there to be shown, but may still open (SPEC §6.1.4). */
         const val GLANCE_MILLIS = 2_000L

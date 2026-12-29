@@ -25,6 +25,9 @@ import sh.hnet.reader.text.Selected
 import sh.hnet.reader.text.letterEdges
 import sh.hnet.reader.text.readWords
 
+/** Whether this phone's component draws all the annotations the app makes; older ones leave some out (LOGIKA §5i, A12). */
+val showsAnnotations: Boolean get() = SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 18
+
 /** Whether this phone's component takes a password. An Android 14 without the newer one doesn't. */
 val opensProtectedFiles: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM || SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 

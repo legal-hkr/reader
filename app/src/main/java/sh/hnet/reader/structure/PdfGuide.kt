@@ -1,5 +1,6 @@
 package sh.hnet.reader.structure
 
+import kotlin.math.roundToInt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
@@ -15,9 +16,6 @@ import sh.hnet.reader.structure.PdfStructure.Companion.attempt
  * What leads around a document (LOGIKA §5c): its table of contents and the links on its pages. The system gives no contents, and of the links only some: not those that have a destination without an action, nor those that lead to a whole page. Whatever is damaged is left out. For one thread at a time, as [structure].
  */
 class PdfGuide(private val structure: PdfStructure) {
-    /** A page: its [entry] in the tree, the part of it that is seen, and by how many quarters it is turned clockwise. */
-    private class Page(val entry: PdfObject, val left: Double, val bottom: Double, val width: Double, val height: Double, val quarters: Int, val resources: PdfObject?)
-
     /** What a page has from the nodes over it, unless it has its own. */
     private class Inherited(val media: PdfObject?, val crop: PdfObject?, val turn: PdfObject?, val resources: PdfObject?) {
         fun with(node: PdfDictionary) = Inherited(node["MediaBox"] ?: media, node["CropBox"] ?: crop, node["Rotate"] ?: turn, node["Resources"] ?: resources)
@@ -27,7 +25,7 @@ class PdfGuide(private val structure: PdfStructure) {
 
     // By the number of the page's object
     private val numbers = HashMap<Int, Int>()
-    private val pages: List<Page> by lazy(LazyThreadSafetyMode.NONE) { readPages() }
+    val pages: List<PdfPage> by lazy(LazyThreadSafetyMode.NONE) { readPages() }
     private val names: Map<String, PdfObject> by lazy(LazyThreadSafetyMode.NONE) { readNames() }
 
     /** The older way of naming places. */
@@ -45,8 +43,8 @@ class PdfGuide(private val structure: PdfStructure) {
 
     // The pages
 
-    private fun readPages(): List<Page> {
-        val pages = ArrayList<Page>()
+    private fun readPages(): List<PdfPage> {
+        val pages = ArrayList<PdfPage>()
         val seen = HashSet<Int>()
 
         fun walk(entry: PdfObject, above: Inherited, depth: Int) {
@@ -66,31 +64,19 @@ class PdfGuide(private val structure: PdfStructure) {
         return pages
     }
 
-    private fun page(entry: PdfObject, inherited: Inherited): Page {
+    private fun page(entry: PdfObject, inherited: Inherited): PdfPage {
         val media = box(inherited.media) ?: LETTER
         val crop = box(inherited.crop)
         // As the system cuts it: what the crop leaves of the paper
         val seen = crop?.let { doubleArrayOf(maxOf(it[0], media[0]), maxOf(it[1], media[1]), minOf(it[2], media[2]), minOf(it[3], media[3])) }?.takeIf { it[2] > it[0] && it[3] > it[1] } ?: media
         val quarters = Math.floorMod((number(inherited.turn) ?: 0.0).toInt() / 90, 4)
-        return Page(entry, seen[0], seen[1], seen[2] - seen[0], seen[3] - seen[1], quarters, inherited.resources)
+        return PdfPage(entry, seen[0], seen[1], seen[2] - seen[0], seen[3] - seen[1], quarters, inherited.resources)
     }
 
     /** Left, bottom, right and top, whichever corners the file names; null when it is no box, or an empty one. */
     private fun box(value: PdfObject?): DoubleArray? {
         val sides = array(value)?.take(4)?.mapNotNull(::number)?.takeIf { it.size == 4 } ?: return null
         return doubleArrayOf(minOf(sides[0], sides[2]), minOf(sides[1], sides[3]), maxOf(sides[0], sides[2]), maxOf(sides[1], sides[3])).takeIf { it[2] > it[0] && it[3] > it[1] }
-    }
-
-    /** A point of the page's own coordinates as it is seen: across and down, from 0 to 1. What a turned page doesn't get from a missing coordinate is null. */
-    private fun Page.seen(x: Double?, y: Double?): Pair<Double?, Double?> {
-        val right = x?.let { ((it - left) / width).coerceIn(0.0, 1.0) }
-        val up = y?.let { ((it - bottom) / height).coerceIn(0.0, 1.0) }
-        return when (quarters) {
-            0 -> right to up?.let { 1 - it }
-            1 -> up to right
-            2 -> right?.let { 1 - it } to up
-            else -> up?.let { 1 - it } to right?.let { 1 - it }
-        }
     }
 
     // Destinations
@@ -181,7 +167,7 @@ class PdfGuide(private val structure: PdfStructure) {
         return annotations.take(MOST_LINKS).mapNotNull { attempt { link(it, shown, page) } }
     }
 
-    private fun link(value: PdfObject, page: Page, index: Int): PageLink? {
+    private fun link(value: PdfObject, page: PdfPage, index: Int): PageLink? {
         val link = dictionary(value)?.takeIf { name(it["Subtype"]) == "Link" } ?: return null
         // Neither one that is hidden nor one only for paper
         if ((number(link["F"]) ?: 0.0).toInt() and HIDDEN != 0) return null
@@ -192,9 +178,9 @@ class PdfGuide(private val structure: PdfStructure) {
         return PageLink(boxes.map { page.seen(it) }, target)
     }
 
-    /** The boxes of a link that runs over several lines; null when the file gives none, or some that don't lie in the [whole] of it. */
-    private fun lines(link: PdfDictionary, whole: DoubleArray): List<DoubleArray>? {
-        val points = array(link["QuadPoints"])?.take(8 * MOST_LINES)?.map { number(it) ?: return null } ?: return null
+    /** The boxes of a link or a highlight that runs over several lines; null when the file gives none, or some that don't lie in the [whole] of it. */
+    private fun lines(link: PdfDictionary, whole: DoubleArray, most: Int = MOST_LINES): List<DoubleArray>? {
+        val points = array(link["QuadPoints"])?.take(8 * most)?.map { number(it) ?: return null } ?: return null
         val boxes = points.chunked(8).filter { it.size == 8 }.map { quad ->
             val across = quad.filterIndexed { i, _ -> i % 2 == 0 }
             val up = quad.filterIndexed { i, _ -> i % 2 == 1 }
@@ -203,12 +189,49 @@ class PdfGuide(private val structure: PdfStructure) {
         return boxes.takeIf { all -> all.isNotEmpty() && all.all { it[2] > it[0] && it[3] > it[1] && it[0] >= whole[0] - 1 && it[1] >= whole[1] - 1 && it[2] <= whole[2] + 1 && it[3] <= whole[3] + 1 } }
     }
 
-    private fun Page.shows(box: DoubleArray): Boolean = box[0] < left + width && box[2] > left && box[1] < bottom + height && box[3] > bottom
+    // The annotations
 
-    private fun Page.seen(box: DoubleArray): PageBox {
-        val (x0, y0) = seen(box[0], box[1])
-        val (x1, y1) = seen(box[2], box[3])
-        return PageBox(minOf(x0!!, x1!!), minOf(y0!!, y1!!), maxOf(x0, x1), maxOf(y0, y1))
+    /** The highlights on a page as it is seen, those of this app and of others, that can be seen there. */
+    fun highlights(page: Int): List<PageHighlight> {
+        val shown = pages.getOrNull(page) ?: return emptyList()
+        val annotations = array(dictionary(shown.entry)?.get("Annots")) ?: return emptyList()
+        val answered = annotations.mapNotNullTo(HashSet()) { attempt { (dictionary(it)?.get("IRT") as? PdfReference)?.number } }
+        return annotations.mapIndexedNotNull { place, value -> attempt { highlight(value, shown, place, value is PdfReference && value.number in answered) } }
+    }
+
+    private fun highlight(value: PdfObject, page: PdfPage, place: Int, isAnswered: Boolean): PageHighlight? {
+        val highlight = dictionary(value)?.takeIf { name(it["Subtype"]) == "Highlight" } ?: return null
+        if ((number(highlight["F"]) ?: 0.0).toInt() and HIDDEN != 0) return null
+        val whole = box(highlight["Rect"]) ?: return null
+        val boxes = (lines(highlight, whole, MOST_MARKED) ?: listOf(whole)).filter { page.shows(it) }.takeIf { it.isNotEmpty() } ?: return null
+        return PageHighlight(place, boxes.map { page.seen(it) }, color(highlight["C"]), canChange = value is PdfReference, hasNote = isAnswered || (resolve(highlight["Contents"]) as? PdfString)?.bytes?.isNotEmpty() == true)
+    }
+
+    /** 0xRRGGBB; null when none is named. */
+    private fun color(value: PdfObject?): Int? {
+        val parts = array(value)?.map { (number(it) ?: return null).coerceIn(0.0, 1.0) } ?: return null
+        val (red, green, blue) = when (parts.size) {
+            1 -> List(3) { parts[0] }
+            3 -> parts
+            4 -> parts.take(3).map { (1 - it) * (1 - parts[3]) }
+            else -> return null
+        }
+        return listOf(red, green, blue).fold(0) { color, part -> color shl 8 or (part * 255).roundToInt() }
+    }
+
+    /** How many annotations a page has, of every kind. */
+    fun annotationCount(page: Int): Int = array(dictionary(pages.getOrNull(page)?.entry)?.get("Annots"))?.size ?: 0
+
+    /** Whether anybody has signed the document: a field for a signature may also stand empty. */
+    fun isSigned(): Boolean {
+        val seen = HashSet<Int>()
+        fun signed(entry: PdfObject, inherited: String?, depth: Int): Boolean {
+            if (depth > MOST_DEPTH || entry is PdfReference && !seen.add(entry.number)) return false
+            val field = dictionary(entry) ?: return false
+            val kind = name(field["FT"]) ?: inherited
+            return kind == "Sig" && dictionary(field["V"]) != null || array(field["Kids"])?.any { signed(it, kind, depth + 1) } == true
+        }
+        return array(dictionary(root?.get("AcroForm"))?.get("Fields"))?.any { signed(it, null, 0) } == true
     }
 
     // The pictures
@@ -247,6 +270,9 @@ class PdfGuide(private val structure: PdfStructure) {
         const val ENTRIES_AT_ONCE = 32
         const val MOST_LINKS = 5_000
         const val MOST_LINES = 64
+
+        /** A highlight may lie over a whole page of a table. */
+        const val MOST_MARKED = 10_000
         const val LONGEST_TITLE = 500
         const val NO_TITLE = "…"
 

@@ -90,7 +90,8 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
         return LongPress.SELECTED
     }
 
-    private suspend fun read(page: Int): SelectablePage? {
+    /** The text of a page; null when it can't be read. */
+    suspend fun read(page: Int): SelectablePage? {
         read?.takeIf { it.page == page }?.let { return it }
         val words = document.words(page) ?: return null
         val text = withContext(Dispatchers.Default) { SelectableText(words.words) }
@@ -142,6 +143,13 @@ class TextSelection(private val document: DocumentState, private val scope: Coro
         val last = text.itemAt(selected.passage.end - 1)
         if (selected.passage.start > text.items[first].start) ask(selected.on, first)
         if (selected.passage.end < text.items[last].end) ask(selected.on, last)
+    }
+
+    /** Asks where the letters of a word are, for a mark that isn't a selection; returns once it is known. */
+    suspend fun learn(on: SelectablePage, item: Int) {
+        val word = on.text.items[item].word
+        if (word.from == NOWHERE || word.letters < 2 || !on.asked.add(item)) return
+        document.letters(on.page, word)?.let { on.edges[item] = it }
     }
 
     /** Asks the system where the letters of a word are; until it says, they are taken as equally wide. */

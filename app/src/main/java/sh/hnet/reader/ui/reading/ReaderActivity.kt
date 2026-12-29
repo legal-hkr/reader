@@ -53,7 +53,7 @@ class ReaderActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // The same address by the system's rule of documents; its access is new, though
-        if (intent.data == this.intent.data) model.openAgain()
+        if (intent.data == this.intent.data) model.openAgain(intent.data ?: model.uri)
     }
 
     companion object {

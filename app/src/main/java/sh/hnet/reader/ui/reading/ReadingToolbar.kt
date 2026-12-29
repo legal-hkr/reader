@@ -26,9 +26,9 @@ import sh.hnet.reader.ui.components.TooltipIconButton
 /** The items of More (SPEC §6.11). [onPrint]: null when the document can't be printed. */
 class MoreActions(val onSaveCopy: () -> Unit, val onShare: () -> Unit, val onOpenElsewhere: () -> Unit, val onPrint: (() -> Unit)?, val onDetails: () -> Unit, val onSettings: () -> Unit)
 
-/** The document's tools at the bottom of the reading screen (SPEC §5.2): only those that already work. [onContents]: null for a document of one page; [onView] opens the choice of how pages look. */
+/** The document's tools at the bottom of the reading screen (SPEC §5.2): only those that already work. [onContents]: null for a document of one page; [onAnnotate]: null on a phone whose system doesn't draw annotations; [onView] opens the choice of how pages look. */
 @Composable
-fun ReadingToolbar(actions: MoreActions, onSearch: (() -> Unit)?, onContents: (() -> Unit)?, onView: () -> Unit, modifier: Modifier = Modifier) {
+fun ReadingToolbar(actions: MoreActions, onSearch: (() -> Unit)?, onContents: (() -> Unit)?, onAnnotate: (() -> Unit)?, onView: () -> Unit, modifier: Modifier = Modifier) {
     var more by remember { mutableStateOf(false) }
     HorizontalFloatingToolbar(
         expanded = true,
@@ -38,6 +38,7 @@ fun ReadingToolbar(actions: MoreActions, onSearch: (() -> Unit)?, onContents: ((
     ) {
         if (onSearch != null) TooltipIconButton(R.drawable.ic_search, stringResource(R.string.tooltip_search), onSearch)
         if (onContents != null) TooltipIconButton(R.drawable.ic_toc, stringResource(R.string.tooltip_contents), onContents)
+        if (onAnnotate != null) TooltipIconButton(R.drawable.ic_draw, stringResource(R.string.tooltip_annotations), onAnnotate)
         TooltipIconButton(R.drawable.ic_tune, stringResource(R.string.title_view), onView)
         Box {
             TooltipIconButton(R.drawable.ic_more_vert, stringResource(R.string.tooltip_more), { more = true })

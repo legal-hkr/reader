@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.stateIn
 import sh.hnet.reader.backup.BackupManager
 import sh.hnet.reader.data.DocumentRecord
 import sh.hnet.reader.data.History
+import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.FileAccess
 import sh.hnet.reader.document.Previews
 import sh.hnet.reader.pages.PageEngine
@@ -21,6 +22,8 @@ class ReaderApplication : Application() {
     val preferences: Preferences by lazy { Preferences(this) }
 
     val files: FileAccess by lazy { FileAccess(this) }
+
+    val annotations: AnnotationFiles by lazy { AnnotationFiles(this, files) }
 
     val history: History by lazy { History(this, preferences) }
 
@@ -52,6 +55,7 @@ class ReaderApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         files.clean()
+        annotations.clean()
     }
 
     override fun onTrimMemory(level: Int) {

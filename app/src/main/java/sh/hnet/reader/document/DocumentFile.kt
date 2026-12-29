@@ -36,14 +36,17 @@ class DocumentFile(private val descriptor: ParcelFileDescriptor) : ByteSource, C
     }
 
     /** Compared byte by byte: a fingerprint, made of a part of the file, isn't enough to leave out writing it. */
-    fun holdsTheSameAs(other: DocumentFile): Boolean {
-        if (size != other.size) return false
+    fun holdsTheSameAs(other: DocumentFile): Boolean = size == other.size && beginsWith(other)
+
+    /** Whether [other] is the beginning of this one, or all of it. */
+    fun beginsWith(other: DocumentFile): Boolean {
+        if (other.size > size) return false
         val mine = ByteArray(1 shl 18)
         val its = ByteArray(1 shl 18)
         var at = 0L
-        while (at < size) {
-            val count = readFully(mine, at)
-            if (count <= 0 || count != other.readFully(its, at) || !Arrays.equals(mine, 0, count, its, 0, count)) return false
+        while (at < other.size) {
+            val count = other.readFully(its, at)
+            if (count <= 0 || readFully(mine, at) < count || !Arrays.equals(mine, 0, count, its, 0, count)) return false
             at += count
         }
         return true
@@ -57,6 +60,21 @@ class DocumentFile(private val descriptor: ParcelFileDescriptor) : ByteSource, C
             filled += count
         }
         return filled
+    }
+
+    /** Everything from [from] on. */
+    fun part(from: Long): ByteArray = ByteArray((size - from).toInt()).also { if (readFully(it, from) < it.size) throw IOException("The file ended before its end") }
+
+    /** Gives everything from [from] on piece by piece: the bytes, and how many of them. */
+    inline fun copyTo(from: Long, write: (ByteArray, Int) -> Unit) {
+        val buffer = ByteArray(1 shl 18)
+        var at = from
+        while (at < size) {
+            val count = read(buffer, at)
+            if (count <= 0) throw IOException("The file ended after $at of $size bytes")
+            write(buffer, count)
+            at += count
+        }
     }
 
     suspend fun writeTo(output: OutputStream, onProgress: (Float) -> Unit) {

@@ -60,17 +60,50 @@ class PdfParser(private val input: PdfInput, var position: Long) {
         val number = integer() ?: throw PdfFormatException("No object number at $position")
         val generation = integer() ?: throw PdfFormatException("No generation at $position")
         if (!take("obj")) throw PdfFormatException("No object at $position")
+        skipSpace()
+        val start = position
         val value = value()
         if (value is PdfDictionary && take("stream")) {
             // The bytes begin after the end of this line
             if (input[position] == '\r'.code) position++
             if (input[position] == '\n'.code) position++
-            return Indirect(number.toInt(), generation.toInt(), PdfStream(value, position, generation.toInt()))
+            return Indirect(number.toInt(), generation.toInt(), PdfStream(value, position, generation.toInt()), start)
         }
-        return Indirect(number.toInt(), generation.toInt(), value)
+        return Indirect(number.toInt(), generation.toInt(), value, start)
     }
 
-    class Indirect(val number: Int, val generation: Int, val value: PdfObject)
+    /** [start]: where the value itself begins. */
+    class Indirect(val number: Int, val generation: Int, val value: PdfObject, val start: Long)
+
+    /** Where a part of the file begins, and where it has ended. */
+    class Span(val start: Long, val end: Long)
+
+    /** Where the values of the dictionary that begins here stand, each with its key; the position stays at the dictionary's closing signs. */
+    fun entries(): List<Pair<String, Span>> {
+        if (!take("<<")) throw PdfFormatException("No dictionary at $position")
+        val entries = ArrayList<Pair<String, Span>>()
+        while (true) {
+            skipSpace()
+            if (input[position] == '>'.code) return entries
+            if (input[position] != '/'.code) throw PdfFormatException("No key at $position")
+            entries += name().value to span()
+        }
+    }
+
+    /** Where the items of the array that begins here stand. */
+    fun items(): List<Span> {
+        if (!take("[")) throw PdfFormatException("No array at $position")
+        val items = ArrayList<Span>()
+        while (!take("]")) items += span()
+        return items
+    }
+
+    private fun span(): Span {
+        skipSpace()
+        val start = position
+        value()
+        return Span(start, position)
+    }
 
     private fun reference(): PdfReference? {
         val start = position

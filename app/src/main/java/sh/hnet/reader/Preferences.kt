@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
+import sh.hnet.reader.annotations.HighlighterInk
 import sh.hnet.reader.backup.BackupSettings
 
 // A damaged file starts over with the defaults instead of crashing every start (as Dialer)
@@ -49,6 +51,9 @@ class Preferences(private val context: Context) {
     /** For how long after the last touch it stays on, in minutes. */
     val screenOnMinutes: Flow<Int> = stored.map { it.minutes }.distinctUntilChanged()
 
+    /** The highlighter's ink used last (SPEC §6.12.3). */
+    val highlighter: Flow<HighlighterInk> = stored.map { HighlighterInk.named(it[HIGHLIGHTER]) }.distinctUntilChanged()
+
     private fun flag(key: Key<Boolean>, missing: Boolean = true): Flow<Boolean> = stored.map { it[key] ?: missing }.distinctUntilChanged()
 
     /** Throws when the settings can't be read: a history that may have been turned off isn't written then. */
@@ -68,6 +73,10 @@ class Preferences(private val context: Context) {
         context.settings.edit { it[SCREEN_ON_TIME] = minutes.coerceIn(SCREEN_ON_RANGE) }
     }
 
+    suspend fun setHighlighter(ink: HighlighterInk) {
+        context.settings.edit { it[HIGHLIGHTER] = ink.id }
+    }
+
     private suspend fun set(key: Key<Boolean>, on: Boolean) {
         context.settings.edit { it[key] = on }
     }
@@ -76,7 +85,7 @@ class Preferences(private val context: Context) {
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, history = it[HISTORY] ?: true) }
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
@@ -89,6 +98,7 @@ class Preferences(private val context: Context) {
             settings.volumeKeys?.let { stored[VOLUME_KEYS] = it }
             settings.screenOn?.let { stored[SCREEN_ON] = it }
             settings.screenOnMinutes?.let { stored[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
+            settings.highlighter?.let { stored[HIGHLIGHTER] = HighlighterInk.named(it).id }
         }
     }
 
@@ -102,6 +112,7 @@ class Preferences(private val context: Context) {
         private val VOLUME_KEYS = booleanPreferencesKey("volume_keys")
         private val SCREEN_ON = booleanPreferencesKey("screen_on")
         private val SCREEN_ON_TIME = intPreferencesKey("screen_on_minutes")
+        private val HIGHLIGHTER = stringPreferencesKey("highlighter")
 
         private val Stored.minutes: Int get() = (this[SCREEN_ON_TIME] ?: SCREEN_ON_MINUTES).coerceIn(SCREEN_ON_RANGE)
     }

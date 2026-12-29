@@ -69,6 +69,11 @@ class PdfInput(private val source: ByteSource) {
     fun startsWith(text: String, at: Long): Boolean = text.indices.all { this[at + it] == text[it].code }
 }
 
+/** The first [size] bytes of another source. */
+class BeginningSource(private val source: ByteSource, override val size: Long) : ByteSource {
+    override fun read(buffer: ByteArray, at: Long): Int = if (at >= size) 0 else source.read(buffer, at).coerceAtMost((size - at).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+}
+
 /** A file held in memory: an object stream, a test. */
 class ByteArraySource(private val bytes: ByteArray) : ByteSource {
     override val size: Long get() = bytes.size.toLong()

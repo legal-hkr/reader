@@ -105,10 +105,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -149,6 +151,7 @@ import sh.hnet.reader.document.DOCUMENT_TYPE
 import sh.hnet.reader.document.DOCUMENT_TYPES
 import sh.hnet.reader.document.LinkAddress
 import sh.hnet.reader.document.OpenProblem
+import sh.hnet.reader.document.showsAnnotations
 import sh.hnet.reader.pages.LinkTarget
 import sh.hnet.reader.pages.Match
 import sh.hnet.reader.pages.Spot
@@ -195,6 +198,10 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     var choosingResult by rememberSaveable { mutableStateOf(false) }
     // As the file has it, so that a turn keeps the dialog
     var address by rememberSaveable { mutableStateOf<String?>(null) }
+    var discarding by rememberSaveable { mutableStateOf(false) }
+    var isUnfinishedPutOff by remember(model.unfinished) { mutableStateOf(false) }
+    // The picker can outlive the process: by then the model doesn't know yet what it was opened for
+    var savesUnfinished by rememberSaveable { mutableStateOf(false) }
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -219,24 +226,43 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val selects by remember(selection) { derivedStateOf { selection?.current != null } }
     val search = opened?.search
     val searching = search?.isOpen == true
+    val annotations = opened?.annotations
+    val annotating = annotations?.isOpen == true
+    val saveTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCUMENT_TYPE)) {
+        if (it != null) if (savesUnfinished) model.saveUnfinished(it) else model.saveAnnotations(it)
+    }
+    fun chooseTarget(forUnfinished: Boolean) {
+        savesUnfinished = forUnfinished
+        try {
+            saveTarget.launch(model.fileName.orEmpty())
+        } catch (_: ActivityNotFoundException) {
+            ways.say(R.string.error_copy_not_saved)
+        }
+    }
+    val closeAnnotations = { if (annotations?.isChanged == true) discarding = true else model.leaveAnnotations() }
+    val annotate = if (showsAnnotations) model::annotate else null
     val keyboard = LocalSoftwareKeyboardController.current
     SearchMoves(search, ways)
     // Another document has come in place of this one: its search doesn't begin with a list
     LaunchedEffect(searching) { if (!searching) choosingResult = false }
-    // What is selected, the search and then the strip go before the way back through the document. While the screen comes or goes, Back is about the screens
-    BackHandler(enabled = (selects || searching || strip.isOpen || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) {
+    LaunchedEffect(annotating) { if (!annotating) discarding = false }
+    // What is selected, the search, the strip and then the annotations go before the way back through the document. While the screen comes or goes, Back is about the screens
+    BackHandler(enabled = (selects || searching || strip.isOpen || annotating || ways.canGoBack) && transition.currentState == EnterExitState.Visible && transition.targetState == EnterExitState.Visible) {
         when {
             selects -> selection?.clear()
             searching -> search.close()
             strip.isOpen -> opened?.closeBeside()
+            // While they are saved there is nothing to go back from
+            annotating -> if (annotations.isSaving) Unit else if (annotations.selected != null) annotations.select(null) else closeAnnotations()
             else -> ways.back()
         }
     }
     val topRoom = room.calculateTopPadding() + TopAppBarDefaults.TopAppBarExpandedHeight
     val bottomRoom = room.calculateBottomPadding() + TOOLBAR_ROOM
     val typing = WindowInsets.ime
-    // The end of the document comes up from under the keyboard too
-    val keyboardRoom: Density.() -> Int = { if (searching) typing.getBottom(this).let { if (it > 0) it + TOOLBAR_ROOM.roundToPx() else 0 } else 0 }
+    var panelHeight by remember { mutableIntStateOf(0) }
+    // The end of the document comes up from under the keyboard too, and from under the tools of the annotations
+    val keyboardRoom: Density.() -> Int = { if (searching) typing.getBottom(this).let { if (it > 0) it + TOOLBAR_ROOM.roundToPx() else 0 } else if (annotating) panelHeight + TOOLBAR_GAP.roundToPx() else 0 }
     // Without a page there is nothing to hide the bars for, and nothing to tap to have them back
     val ready = model.state is ReadingState.Ready
     val preferences = (context.applicationContext as ReaderApplication).preferences
@@ -254,8 +280,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         else -> model.dark == true
     }
     val pages = rememberPageColors(dark)
-    // The search needs them, and leaves them as they were before it
-    val barsShown = model.barsShown || !ready || searching
+    // The search and the annotations need them, and leave them as they were before
+    val barsShown = model.barsShown || !ready || searching || annotating
     // The way of the top bar, for what goes with it
     val bars = animateFloatAsState(if (barsShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "bar")
     val camera = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
@@ -297,8 +323,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                         PageTheme(dark) {
                             DocumentView(
                                 document, model.single == true, pages, strip, bar, bottomRoom, keyboardRoom,
-                                // While the search is open the bars stay
-                                onTap = { if (searching) keyboard?.hide() else model.toggleBars() },
+                                // While the search or the annotations are open the bars stay
+                                onTap = { if (searching) keyboard?.hide() else if (annotating) annotations.select(null) else model.toggleBars() },
                                 onLink = { link ->
                                     when (val target = link.target) {
                                         is LinkTarget.Inside -> ways.follow(target.spot)
@@ -306,6 +332,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
                                     }
                                 },
+                                onHighlight = if (showsAnnotations && !searching) ({ key -> model.annotate { select(key) } }) else null,
                                 onPicture = { ways.say(R.string.msg_page_is_picture) },
                             )
                             PageStates(document, onShow = { error = it })
@@ -334,6 +361,10 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         document.selection.clear()
                                     }
                                 },
+                                onHighlight = if (showsAnnotations) ({
+                                    val selected = document.selection.current
+                                    if (selected != null) model.annotate { add(selected.on.page, selected.on.linesOf(selected.passage)) }
+                                }) else null,
                                 onShare = { passOn { context.shareText(it) } },
                                 onSearch = {
                                     val beginning = document.selection.beginning
@@ -360,8 +391,10 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             val edges = insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
             val fadeIn = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec())
             val fadeOut = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec())
-            AnimatedContent(search.takeIf { searching }, transitionSpec = { fadeIn togetherWith fadeOut }, label = "search") { open ->
-                if (open != null) SearchTopBar(open, edges) else ReadingTopBar(model.name.orEmpty(), opened, model.bookmarks, edges, onClose, onChoosePage = { choosingPage = true }, onBookmark = model::toggleBookmark)
+            AnimatedContent(if (searching) search else if (annotating) annotations else null, transitionSpec = { fadeIn togetherWith fadeOut }, label = "search") { open ->
+                if (open is DocumentSearch) SearchTopBar(open, edges)
+                else if (open is DocumentAnnotations) AnnotationTopBar(open, edges, onClose = closeAnnotations, onSave = { if (open.toCopy) chooseTarget(forUnfinished = false) else model.saveAnnotations() })
+                else ReadingTopBar(model.name.orEmpty(), opened, model.bookmarks, edges, onClose, onChoosePage = { choosingPage = true }, onBookmark = model::toggleBookmark)
             }
         }
         // In the middle of the screen also when the strip is open, over it if there is no other room (the owner, 26 Dec 2026)
@@ -369,19 +402,23 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             val place = Modifier.padding(start = side, end = side, bottom = room.calculateBottomPadding())
             // Over the keyboard while there is one
             val overKeyboard = Modifier.windowInsetsPadding(WindowInsets.ime.union(insets).only(WindowInsetsSides.Bottom)).padding(horizontal = side)
+            val overPanel = Modifier.padding(start = side, end = side, bottom = with(LocalDensity.current) { panelHeight.toDp() } + TOOLBAR_GAP)
             // The card stands where the toolbar does, and stays when the bars are hidden: it says what goes on
-            AnimatedVisibility(visible = barsShown && ready && model.copying == null && !searching, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+            AnimatedVisibility(visible = barsShown && ready && model.copying == null && !searching && !annotating, barsAlpha, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 val openContents = {
                     opened?.closeBeside()
                     choosingPlace = true
                 }
-                ReadingToolbar(actions, onSearch = if (search?.isPossible == true) ({ search.open() }) else null, onContents = if ((opened?.pageCount ?: 0) > 1) openContents else null, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
+                ReadingToolbar(actions, onSearch = if (search?.isPossible == true) ({ search.open() }) else null, onContents = if ((opened?.pageCount ?: 0) > 1) openContents else null, onAnnotate = annotate?.let { { it {} } }, onView = { choosingView = true }, place.padding(bottom = TOOLBAR_GAP))
             }
             AnimatedVisibility(visible = model.copying != null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
                 // The last percent stays on the card while it leaves
                 var progress by remember { mutableFloatStateOf(0f) }
                 model.copying?.let { progress = it }
-                StatusCard(stringResource(R.string.status_saving_copy), progress, onStop = model::stopCopying, place.padding(start = 16.dp, end = 16.dp, bottom = TOOLBAR_GAP).widthIn(max = 480.dp))
+                StatusCard(stringResource(R.string.status_saving_copy), progress, onStop = model::stopCopying, (if (annotating) overPanel else place.padding(bottom = TOOLBAR_GAP)).padding(horizontal = 16.dp).widthIn(max = 480.dp))
+            }
+            if (annotations != null) AnimatedVisibility(visible = annotating, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
+                AnnotationPanel(annotations, insets, onInk = model::chooseInk, Modifier.onSizeChanged { panelHeight = it.height })
             }
             if (search != null) {
                 AnimatedVisibility(visible = searching && !search.isScan && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
@@ -402,9 +439,18 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                     ScanCard(overKeyboard.padding(start = 16.dp, end = 16.dp, bottom = TOOLBAR_GAP).widthIn(max = 480.dp))
                 }
             }
-            SnackbarHost(snackbars, (if (searching) overKeyboard else place).padding(bottom = SNACKBAR_LIFT)) { data -> Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp)) }
+            SnackbarHost(snackbars, if (annotating) overPanel.padding(bottom = if (model.copying != null) SNACKBAR_LIFT - TOOLBAR_GAP else 0.dp) else (if (searching) overKeyboard else place).padding(bottom = SNACKBAR_LIFT)) { data -> Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp)) }
         }
     }
+    model.question?.let { AnnotatingDialog(it, onAnswer = model::annotateIn, onDismiss = model::dropQuestion) }
+    if (discarding && annotating) DiscardAnnotationsDialog(
+        onDiscard = {
+            discarding = false
+            model.leaveAnnotations()
+        },
+        onDismiss = { discarding = false },
+    )
+    if (model.unfinished != null && !isUnfinishedPutOff) UnfinishedDialog(onSaveCopy = { chooseTarget(forUnfinished = true) }, onDismiss = { isUnfinishedPutOff = true })
     if (details && ready) DetailsSheet(model, onDismiss = { details = false })
     (model.state as? ReadingState.Ready)?.document?.let { document ->
         if (choosingPlace) ContentsSheet(document, pages, model.bookmarks, onJump = ways::jump, onBookmark = model::bookmark, onShow = { error = it }, onBeside = if (LocalConfiguration.current.hasRoomForStrip) document::openBeside else null, onDismiss = { choosingPlace = false })
@@ -590,6 +636,10 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
             is ReadingMessage.CopyFailed -> fail(R.string.error_copy_not_saved, message.details)
             is ReadingMessage.ShareFailed -> fail(R.string.error_share_failed, message.details)
             is ReadingMessage.BookmarkFailed -> fail(R.string.error_bookmark, message.details)
+            is ReadingMessage.AnnotationsSaved -> say(R.string.msg_annotations_saved)
+            is ReadingMessage.AnnotationsNotSaved -> fail(R.string.error_annotations_not_saved, message.details)
+            is ReadingMessage.AnnotationNotChanged -> fail(R.string.error_annotation_not_changed, message.details)
+            is ReadingMessage.NotAnnotatable -> say(R.string.error_not_annotatable)
             is ReadingMessage.CopyForOthers -> hand(message.uri, message.action) { fail(R.string.error_share_failed, it.describe()) }
         }
     }

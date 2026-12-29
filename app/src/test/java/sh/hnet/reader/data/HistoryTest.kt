@@ -381,4 +381,28 @@ class HistoryTest {
         assertEquals(emptyList<DocumentRecord>(), dao.all())
         assertEquals(emptySet<String>(), grants.held)
     }
+
+    @Test
+    fun theDocumentWrittenAnewGoesOnWithItsEntry() = runBlocking {
+        open("a", "1", page = 3)
+        history.mark("a", 5, true)
+        history.rewritten("a", "b", isCopy = false)
+        assertNull(dao.get("a"))
+        val b = dao.get("b")!!
+        assertEquals("1", b.address)
+        assertTrue(b.bookmarks.isNotEmpty())
+        assertEquals(3, place("b", "1")!!.page)
+    }
+
+    @Test
+    fun aCopyTakesThePlaceAlongAndLeavesTheOriginalItsOwn() = runBlocking {
+        open("a", "1", page = 3)
+        history.rewritten("a", "b", isCopy = true)
+        assertEquals("1", dao.get("a")!!.address)
+        assertNull(dao.get("b")!!.address)
+        assertEquals(3, place("b", "2")!!.page)
+        on = false
+        history.rewritten("a", "c", isCopy = true)
+        assertNull(dao.get("c"))
+    }
 }

@@ -93,6 +93,13 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         write(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time), null)
     }
 
+    /** The app has written the document anew ([from] is what it was, [to] what it is): what is remembered goes on with it. Into a copy it goes along, and the document it was made from keeps its own. */
+    suspend fun rewritten(from: String, to: String, isCopy: Boolean) = change {
+        val record = documents.get(from) ?: return@change
+        if (from == to || !isOn()) return@change
+        if (isCopy) write(record.copy(fingerprint = to, address = null, name = null, openedAt = 0), null) else write(record.copy(fingerprint = to), record)
+    }
+
     /** Writes down whether the pages of a document are dark and shown one at a time, whatever Settings say, null where they decide again; and how they are cropped. */
     suspend fun choose(fingerprint: String, dark: Boolean?, single: Boolean?, margins: String?) = change {
         if (!isOn()) return@change

@@ -30,21 +30,30 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
+import sh.hnet.reader.annotations.HighlighterInk
 import sh.hnet.reader.data.OpenedDocument
+import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.DocumentFile
 import sh.hnet.reader.document.DocumentGuide
+import sh.hnet.reader.document.Draft
 import sh.hnet.reader.document.OpenProblem
+import sh.hnet.reader.document.OriginalIncompleteException
 import sh.hnet.reader.document.Paper
 import sh.hnet.reader.document.openPdf
 import sh.hnet.reader.document.opensProtectedFiles
+import sh.hnet.reader.document.showsAnnotations
 import sh.hnet.reader.pages.Margins
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.structure.DocumentInfo
@@ -73,15 +82,32 @@ sealed interface ReadingMessage {
 
     data class BookmarkFailed(val details: String) : ReadingMessage
 
+    data object AnnotationsSaved : ReadingMessage
+
+    /** The original is as it was, and so are the annotations. */
+    data class AnnotationsNotSaved(val details: String) : ReadingMessage
+
+    data class AnnotationNotChanged(val details: String) : ReadingMessage
+
+    /** Annotations can't be added to a document whose structure is damaged. */
+    data object NotAnnotatable : ReadingMessage
+
     /** The document's own address can't be passed on, a copy under [uri] can. */
     data class CopyForOthers(val uri: Uri, val action: DocumentAction) : ReadingMessage
 }
+
+/** What is asked before the first annotation (SPEC §6.12.5): of a file that can only be read, and of a signed one. */
+enum class AnnotatingQuestion { READ_ONLY, SIGNED }
 
 /** What the Details sheet shows (SPEC §6.11); what the file doesn't say is null. */
 class DocumentDetails(val fileName: String?, val info: DocumentInfo, val pageCount: Int, val paper: String?, val size: Long, val openedFrom: String?)
 
 /** One document on the reading screen: opened once, kept through a turn; after the process was ended, opened again at the place it was at. */
-class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private val handle: SavedStateHandle) : ViewModel() {
+class ReadingViewModel(private val app: ReaderApplication, address: Uri, private val handle: SavedStateHandle) : ViewModel() {
+    /** Where the document is; another place once its annotations were saved in a copy. */
+    var uri by mutableStateOf(handle.get<Uri>(ADDRESS) ?: address)
+        private set
+
     var state by mutableStateOf<ReadingState>(ReadingState.Opening())
         private set
 
@@ -150,6 +176,30 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     private var file: DocumentFile? = null
     private var fingerprint: String? = null
     private var password: String? = null
+
+    /** What is to be answered before annotations can be made. */
+    var question by mutableStateOf<AnnotatingQuestion?>(null)
+        private set
+
+    /** What the annotations were asked for, until [question] is answered. */
+    private var wanted: DocumentAnnotations.() -> Unit = {}
+
+    /** The user has already chosen to change this signed document. */
+    private var changesSigned = false
+
+    /** The whole new document, of which only a part has reached the original (SPEC §6.12.6): kept until it is saved somewhere. */
+    var unfinished by mutableStateOf<AnnotationFiles.NewDocument?>(null)
+        private set
+
+    /** Whether the annotations kept from an earlier time have been looked for. */
+    private var isDraftRead by mutableStateOf(false)
+    private var annotating: Job? = null
+
+    /** What the pages are drawn from is changed by one at a time: taking changed annotations off them, and saving. */
+    private val renewing = Mutex()
+
+    /** Copies being made from the open file. */
+    private val copiers = HashSet<Job>()
 
     /** The place to open the document at and the page read there, from before the process was ended. */
     private var saved: Pair<Place, Int>? = handle.get<Bundle>(PLACE)?.takeIf { it.containsKey(PAGE) }?.let { Place(it.getInt(PAGE), it.getDouble(DOWN), it.getDouble(ACROSS), it.getDouble(ZOOM)) to it.getInt(CURRENT) }
@@ -231,27 +281,38 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     }
 
     /**
-     * The same address was opened again from another app. Usually it is the same file and the reader goes on where they were; but some apps hand over every attachment under one address, so another document there takes its place. One that couldn't be read gets a new chance.
+     * The document was opened again from another app, at [address]. Usually it is the same file and the reader goes on where they were; but some apps hand over every attachment under one address, so another document there takes its place. One that couldn't be read gets a new chance.
      */
-    fun openAgain() {
+    fun openAgain(address: Uri = uri) {
         openedAgain++
         when (state) {
-            is ReadingState.Opening -> Unit
-            is ReadingState.Failed -> open()
+            is ReadingState.Opening -> if (address != uri) {
+                moveTo(address)
+                open()
+            }
+            is ReadingState.Failed -> {
+                moveTo(address)
+                open()
+            }
             is ReadingState.Locked, is ReadingState.Ready -> {
                 opening?.cancel()
                 // A password being tried is asked for again
                 if (state is ReadingState.Locked) state = ReadingState.Locked()
-                opening = viewModelScope.launch { replaceIfAnother() }
+                opening = viewModelScope.launch { replaceIfAnother(address) }
             }
         }
     }
 
-    private suspend fun replaceIfAnother() {
+    private val isSaving: Boolean get() = (state as? ReadingState.Ready)?.document?.annotations?.isSaving == true
+
+    private suspend fun replaceIfAnother(address: Uri) {
+        // The file is being written to by this very screen, or by another one
+        snapshotFlow { isSaving }.first { !it }
         val began = SystemClock.elapsedRealtime()
-        val facts = app.files.facts(uri)
-        val file = try {
-            app.files.open(uri, facts.size) {}
+        val facts = app.files.facts(address)
+        val recovered = app.annotations.recover(address)
+        val file = recovered?.document?.file ?: try {
+            app.files.open(address, facts.size) {}
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -265,8 +326,16 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
             if (e is CancellationException) throw e
             return
         }
+        // Begun meanwhile: what was just opened is the document of before
+        if (isSaving) {
+            file.close()
+            return replaceIfAnother(address)
+        }
+        moveTo(address)
         if (another == fingerprint) {
             file.close()
+            // Its original may have been written whole this time
+            if (recovered?.isUnfinished == false) unfinished = null
             // Its access may be one that can be kept this time
             (state as? ReadingState.Ready)?.let { keepOpening(it.document) }
             return
@@ -286,6 +355,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         handle.remove<Boolean>(SINGLE)
         handle.remove<String>(MARGINS)
         hold(file, another)
+        if (recovered != null) {
+            app.history.rewritten(recovered.from, another, isCopy = false)
+            unfinished = recovered.document.takeIf { recovered.isUnfinished }
+        }
         show(null, began)
     }
 
@@ -297,9 +370,14 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
             try {
                 val facts = app.files.facts(uri)
                 fileName = facts.name
-                val file = app.files.open(uri, facts.size) { progress -> viewModelScope.launch { if (state is ReadingState.Opening) state = ReadingState.Opening(progress) } }
+                val recovered = app.annotations.recover(uri)
+                val file = recovered?.document?.file ?: app.files.open(uri, facts.size) { progress -> viewModelScope.launch { if (state is ReadingState.Opening) state = ReadingState.Opening(progress) } }
                 hold(file, null)
                 fingerprint = app.files.fingerprint(file)
+                if (recovered != null) {
+                    app.history.rewritten(recovered.from, checkNotNull(fingerprint), isCopy = false)
+                    unfinished = recovered.document.takeIf { recovered.isUnfinished }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -317,6 +395,10 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         password = null
         kept = null
         printable = false
+        question = null
+        unfinished = null
+        changesSigned = false
+        isDraftRead = false
     }
 
     private suspend fun learnPrintable(document: DocumentState) {
@@ -381,6 +463,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
                     keepOpening(document)
                     keepPlacesOf(document)
                     followBookmarks()
+                    followAnnotations(document)
                     viewModelScope.launch { learnPrintable(document) }
                 } else {
                     app.engine.post { source.close() }
@@ -403,6 +486,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     private fun leaveDocument() {
         keeping?.cancel()
         marking?.cancel()
+        annotating?.cancel()
         bookmarks = null
         (state as? ReadingState.Ready)?.document?.close()
     }
@@ -473,6 +557,262 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         viewModelScope.launch { bookmark(page, on)?.let { sent.trySend(ReadingMessage.BookmarkFailed(it)) } }
     }
 
+    // The annotations
+
+    /** Keeps those not saved yet, and takes those changed off the pages, for as long as the document is open. Those kept from an earlier time come back at once. */
+    private fun followAnnotations(document: DocumentState) {
+        val annotations = document.annotations
+        annotating?.cancel()
+        annotating = viewModelScope.launch {
+            annotations.ink = app.preferences.highlighter.first()
+            fingerprint?.let { app.annotations.draft(it) }?.takeIf { showsAnnotations }?.let { draft ->
+                annotations.open(draft.toCopy || unfinished != null || !app.annotations.isWritable(uri), draft.edits)
+            }
+            isDraftRead = true
+            launch {
+                snapshotFlow { Draft(annotations.edits, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.keep(it, draft) } }
+            }
+            snapshotFlow { annotations.toHide }.filter { it.isNotEmpty() }.collect { renewing.withLock { hide(document) } }
+        }
+    }
+
+    private suspend fun hide(document: DocumentState) {
+        val annotations = document.annotations
+        val new = annotations.toHide.ifEmpty { return }
+        val file = file ?: return
+        val all = annotations.hidden + new
+        try {
+            app.annotations.hiding(file, password, all.groupBy({ it.page }, { it.place ?: 0 }).mapValues { it.value.toSet() }).use { copy ->
+                document.renew(new.mapTo(HashSet()) { it.page }, null, { openPdf(copy, password) }) { annotations.hidden = all }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            annotations.giveUp()
+            sent.trySend(ReadingMessage.AnnotationNotChanged(e.describe()))
+        }
+    }
+
+    /** Opens the frame of the annotations, unless something has to be asked before, and does [what] in it. */
+    fun annotate(what: DocumentAnnotations.() -> Unit = {}) {
+        val document = (state as? ReadingState.Ready)?.document ?: return
+        if (document.annotations.isOpen) return document.annotations.what()
+        viewModelScope.launch {
+            val question = when {
+                !document.guide.canBeWritten() -> {
+                    sent.trySend(ReadingMessage.NotAnnotatable)
+                    return@launch
+                }
+                unfinished != null -> null
+                !app.annotations.isWritable(uri) -> AnnotatingQuestion.READ_ONLY
+                !changesSigned && document.guide.isSigned() -> AnnotatingQuestion.SIGNED
+                else -> null
+            }
+            // Another document may have come meanwhile
+            if ((state as? ReadingState.Ready)?.document !== document || document.annotations.isOpen) return@launch
+            if (question == null) return@launch begin(document, toCopy = false, what)
+            wanted = what
+            this@ReadingViewModel.question = question
+        }
+    }
+
+    /** The answer to [question]. */
+    fun annotateIn(copy: Boolean) {
+        question = null
+        val document = (state as? ReadingState.Ready)?.document ?: return
+        if (!copy) changesSigned = true
+        begin(document, copy, wanted)
+        wanted = {}
+    }
+
+    fun dropQuestion() {
+        question = null
+        wanted = {}
+    }
+
+    private fun begin(document: DocumentState, toCopy: Boolean, what: DocumentAnnotations.() -> Unit) {
+        document.selection.clear()
+        document.search.close()
+        document.closeBeside()
+        // An original that isn't whole takes no more
+        document.annotations.open(toCopy || unfinished != null)
+        document.annotations.what()
+    }
+
+    fun chooseInk(ink: HighlighterInk) {
+        (state as? ReadingState.Ready)?.document?.annotations?.ink = ink
+        app.appScope.launch { app.preferences.setHighlighter(ink) }
+    }
+
+    /** Back to reading; what hasn't been saved is gone. */
+    fun leaveAnnotations() {
+        val document = (state as? ReadingState.Ready)?.document ?: return
+        val annotations = document.annotations
+        if (annotations.isSaving) return
+        annotations.close()
+        fingerprint?.let { app.appScope.launch { app.annotations.forget(it) } }
+        viewModelScope.launch {
+            renewing.withLock {
+                val file = file ?: return@launch
+                val pages = annotations.hidden.mapTo(HashSet()) { it.page }
+                if (pages.isEmpty() || annotations.isOpen) return@launch
+                try {
+                    document.renew(pages, null, { openPdf(file, password) }) { annotations.hidden = emptySet() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // They are drawn over the pages, where they look the same
+                }
+            }
+        }
+    }
+
+    /** Saves the annotations in the document, or with it in [target], a file the user has just named. Goes on when the screen is left. */
+    fun saveAnnotations(target: Uri? = null) {
+        viewModelScope.launch {
+            var saved: Saved? = null
+            try {
+                // The picker can outlive the process, and then the document and its annotations are still being opened
+                if (target != null) snapshotFlow { state is ReadingState.Failed || state is ReadingState.Ready && isDraftRead }.first { it }
+                (state as? ReadingState.Ready)?.document?.annotations?.settle()
+                saved = (state as? ReadingState.Ready)?.document?.takeIf { !it.annotations.isSaving && !it.annotations.edits.isEmpty }?.let(::toSave)
+            } finally {
+                if (saved == null && target != null) app.appScope.launch { app.files.discard(target) }
+            }
+            if (saved == null) return@launch
+            val annotations = saved.document.annotations
+            annotations.cancel()
+            annotations.isSaving = true
+            app.appScope.launch(Dispatchers.Main.immediate) {
+                try {
+                    saved.file.use { renewing.withLock { save(saved, target) } }
+                } finally {
+                    annotations.isSaving = false
+                }
+            }
+        }
+    }
+
+    /** What is saved, as it was when that was asked for: another document may take its place on the screen meanwhile. [file] is a copy of its own. */
+    private class Saved(val document: DocumentState, val file: DocumentFile, val fingerprint: String, val password: String?, val address: Uri, val unfinished: AnnotationFiles.NewDocument?)
+
+    private fun toSave(document: DocumentState): Saved? {
+        val fingerprint = fingerprint ?: return null
+        return Saved(document, file?.copy() ?: return null, fingerprint, password, uri, unfinished)
+    }
+
+    /** First the whole new document is made, then it takes the place of the open one on the screen, and only then is anything written where the user has it. */
+    private suspend fun save(saved: Saved, target: Uri?) {
+        val document = saved.document
+        val old = saved.file
+        val from = saved.fingerprint
+        val password = saved.password
+        val annotations = document.annotations
+        val steps = annotations.steps
+        fun failed(error: Exception) {
+            sent.trySend(ReadingMessage.AnnotationsNotSaved(error.describe()))
+        }
+        val (new, fingerprint) = try {
+            val new = app.annotations.make(old, password, document.pageCount, steps.now)
+            new to app.files.fingerprint(new.file)
+        } catch (e: Exception) {
+            if (target != null) app.files.discard(target)
+            return failed(e)
+        }
+        val pages = steps.now.pages + annotations.hidden.map { it.page }
+        // The screen may have been left meanwhile: then there is nothing to show, and the document is saved for all that
+        val isShown = try {
+            show(document, new.file, password, pages) {
+                annotations.drop()
+                annotations.hidden = emptySet()
+            }
+            true
+        } catch (e: Exception) {
+            if (!document.isClosed) {
+                app.annotations.done(new)
+                new.file.close()
+                if (target != null) app.files.discard(target)
+                return failed(e)
+            }
+            false
+        }
+        // They read the file that is about to be written over
+        copiers.toList().joinAll()
+        var isWhole = true
+        try {
+            if (target == null) app.annotations.replace(saved.address, old, from, new) else app.annotations.saveCopy(target, old, saved.address, from, new, saved.unfinished)
+        } catch (_: OriginalIncompleteException) {
+            isWhole = false
+        } catch (e: Exception) {
+            if (target != null) app.files.discard(target)
+            if (isShown && !document.isClosed) try {
+                show(document, old, password, pages) { annotations.takeBack(steps) }
+            } catch (_: Exception) {
+                // What has gone from memory is all that is missing on the screen; what was done isn't lost
+                annotations.takeBack(steps)
+            }
+            new.file.close()
+            return failed(e)
+        }
+        app.annotations.forget(from)
+        app.history.rewritten(from, fingerprint, isCopy = target != null)
+        if (document.isClosed || (state as? ReadingState.Ready)?.document !== document) return new.file.close()
+        file?.close()
+        file = new.file
+        this.fingerprint = fingerprint
+        kept = null
+        changesSigned = false
+        annotations.close()
+        if (target != null) {
+            moveTo(target)
+            fileName = app.files.facts(target).name ?: fileName
+        }
+        unfinished = if (isWhole) null else new
+        if (isWhole) sent.trySend(ReadingMessage.AnnotationsSaved)
+        keepOpening(document)
+        followBookmarks()
+    }
+
+    private suspend fun show(document: DocumentState, file: DocumentFile, password: String?, pages: Set<Int>, onShown: () -> Unit) {
+        val guide = DocumentGuide(file.copy(), password, app.appScope)
+        try {
+            document.renew(pages, guide, { openPdf(file, password) }, onShown)
+        } catch (e: Throwable) {
+            guide.close()
+            throw e
+        }
+    }
+
+    /** Saves the document whose original isn't whole in [target], and goes on with it there. */
+    fun saveUnfinished(target: Uri) {
+        viewModelScope.launch {
+            // The picker can outlive the process here too
+            snapshotFlow { state is ReadingState.Failed || state is ReadingState.Locked || state is ReadingState.Ready && isDraftRead }.first { it }
+            val new = unfinished ?: return@launch app.files.discard(target)
+            try {
+                app.files.copy(new.file, target) {}
+                // It is the only whole one
+                app.files.requireWhole(target, new.file.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sent.trySend(ReadingMessage.CopyFailed(e.describe()))
+                return@launch
+            }
+            app.annotations.done(new)
+            unfinished = null
+            moveTo(target)
+            fileName = app.files.facts(target).name ?: fileName
+            sent.trySend(ReadingMessage.CopySaved)
+            (state as? ReadingState.Ready)?.let { keepOpening(it.document) }
+        }
+    }
+
+    private fun moveTo(address: Uri) {
+        uri = address
+        handle[ADDRESS] = address
+    }
+
     // What More does
 
     /** Writes a copy into [target], the file the user has just named. Goes on when the screen is left; only the cross on its card ends it. */
@@ -493,6 +833,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
 
     private suspend fun saveCopy(file: DocumentFile, target: Uri) = coroutineScope {
         val copy = Copying(currentCoroutineContext().job)
+        copiers += copy.job
         // By the clock, not by what is written: a slow target may take nothing for a long while
         val shown = launch {
             delay(SHOW_AFTER_MILLIS)
@@ -508,6 +849,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
         } finally {
             shown.cancel()
             copies -= copy
+            copiers -= copy.job
         }
         sent.trySend(message)
     }
@@ -520,16 +862,22 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     fun copyForOthers(action: DocumentAction) {
         viewModelScope.launch {
             val file = file?.copy() ?: return@launch
-            file.use {
-                sent.trySend(
-                    try {
-                        ReadingMessage.CopyForOthers(app.files.forOtherApps(it, fileName.orEmpty()), action)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        ReadingMessage.ShareFailed(e.describe())
-                    }
-                )
+            val job = currentCoroutineContext().job
+            copiers += job
+            try {
+                file.use {
+                    sent.trySend(
+                        try {
+                            ReadingMessage.CopyForOthers(app.files.forOtherApps(it, fileName.orEmpty()), action)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ReadingMessage.ShareFailed(e.describe())
+                        }
+                    )
+                }
+            } finally {
+                copiers -= job
             }
         }
     }
@@ -549,6 +897,7 @@ class ReadingViewModel(private val app: ReaderApplication, val uri: Uri, private
     }
 
     companion object {
+        private const val ADDRESS = "address"
         private const val BARS = "bars"
         private const val DARK = "dark"
         private const val SINGLE = "single"

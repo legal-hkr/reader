@@ -90,8 +90,19 @@ import sh.hnet.reader.ui.components.ErrorDetails
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(private val source: DocumentSource, val guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long) : PageEngine.Client {
+class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long) : PageEngine.Client {
     private val id = ids.incrementAndGet()
+
+    /** Another one once annotations were saved, or while some of the file are being changed: [renew]. */
+    @Volatile
+    private var source = source
+
+    var guide by mutableStateOf(guide)
+        private set
+
+    @Volatile
+    var isClosed = false
+        private set
     private var layout = PageLayout.of(pageCount, ratio(firstSize)).cropped(margins, emptyMap())
 
     /** Null until the view has a size. */
@@ -112,6 +123,9 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     // By pages: those that have been on the screen
     private val links = HashMap<Int, List<PageLink>>()
+
+    /** The highlights the file has, by pages, in the same way. */
+    private val highlights = mutableStateMapOf<Int, List<FileHighlight>>()
 
     /** The link a finger is on, with its page. */
     var pressed by mutableStateOf<Pair<Int, PageLink>?>(null)
@@ -253,7 +267,10 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
     /** The text selected on one of the pages. */
     val selection = TextSelection(this, scope)
 
-    val search = DocumentSearch(this, source, engine, scope, pageCount)
+    val search = DocumentSearch(this, { this.source }, engine, scope, pageCount)
+
+    /** What the reader adds to the document. */
+    val annotations = DocumentAnnotations(this, scope)
 
     /** Grows when the reader goes to another place in the document, not when the search does. */
     var moves = 0
@@ -281,9 +298,14 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     /** What is read around the document, for as long as it is open. */
     private val reading = scope.launch {
-        launch { contents = guide.contents() }
+        launch { contents = this@DocumentState.guide.contents() }
         launch {
-            snapshotFlow { viewport?.visiblePages() }.collectLatest { pages -> pages?.forEach { if (it !in links) links[it] = guide.links(it) } }
+            snapshotFlow { this@DocumentState.guide to viewport?.visiblePages() }.collectLatest { (guide, pages) ->
+                pages?.forEach { page ->
+                    if (page !in links) guide.links(page).let { if (guide === this@DocumentState.guide) links[page] = it }
+                    if (page !in highlights) guide.highlights(page).let { if (guide === this@DocumentState.guide) highlights[page] = it.map { one -> FileHighlight.of(page, one) } }
+                }
+            }
         }
         // Asked anew after each page: one whose picture went away in the meantime comes again
         launch { while (true) lookAt(snapshotFlow { pageToLookAt() }.filterNotNull().first()) }
@@ -903,6 +925,15 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         null
     }
 
+    /** The height of a page in points; null when it can't be read. */
+    suspend fun heightOf(page: Int): Int? = try {
+        engine.run { source.size(page) }.height.takeIf { it > 0 }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
     /** Whether anything on a page is a picture. */
     suspend fun hasPictures(page: Int): Boolean = guide.pictures(page).isNotEmpty()
 
@@ -954,6 +985,8 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         return linkUnder(links[page].orEmpty(), view.rect(page), at.x.toDouble(), at.y.toDouble(), least.toDouble())?.let { page to it }
     }
 
+    fun highlightsOf(page: Int): List<FileHighlight> = highlights[page].orEmpty()
+
     /** The page at a point of the screen; null between two pages. */
     fun pageAt(at: Offset): Int? = viewport?.let { pageAt(it, at) }
 
@@ -961,16 +994,21 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
 
     private fun text(page: Int): Deferred<PageText?> = texts.getOrPut(page) {
         scope.async {
-            try {
-                val began = SystemClock.elapsedRealtime()
-                engine.runInSteps(source.text(page)).also { if (BuildConfig.DEBUG) Log.d(TIMES, "${it.words.size} words read in ${SystemClock.elapsedRealtime() - began} ms") }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A page whose text can't be read is one without text
-                if (BuildConfig.DEBUG) Log.d(TIMES, "words not read: ${e.javaClass.simpleName}")
-                null
-            }
+            var from: DocumentSource
+            do {
+                from = source
+                try {
+                    val began = SystemClock.elapsedRealtime()
+                    return@async engine.runInSteps(from.text(page)).also { if (BuildConfig.DEBUG) Log.d(TIMES, "${it.words.size} words read in ${SystemClock.elapsedRealtime() - began} ms") }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A page whose text can't be read is one without text
+                    if (BuildConfig.DEBUG) Log.d(TIMES, "words not read: ${e.javaClass.simpleName}")
+                }
+                // Another source has taken the place of this one while it was read
+            } while (from !== source)
+            null
         }
     }
 
@@ -998,7 +1036,51 @@ class DocumentState(private val source: DocumentSource, val guide: DocumentGuide
         engine.wake()
     }
 
+    /**
+     * Goes on with another file of the same document, on which [pages] look different: what of them is on the screen changes all at once. Throws when that can't be opened, and then everything stays as it was.
+     *
+     * @param guide What reads the new file, when the annotations have other places in it; null when only the look is another
+     * @param open Opens it, on the engine's thread
+     * @param onShown In the same moment as the pages change
+     */
+    suspend fun renew(pages: Set<Int>, guide: DocumentGuide?, open: () -> DocumentSource, onShown: () -> Unit) {
+        val (stale, fresh) = engine.run {
+            check(!isClosed) { "The document is closed" }
+            val next = open()
+            source.close()
+            source = next
+            val stale = engine.pictures.keys { it.document == id && it.piece.page in pages }
+            val needed = needed()
+            stale to stale.filter { it in needed }.mapNotNull { key -> redrawn(key.piece)?.let { key to it } }.toMap()
+        }
+        for (key in stale) {
+            val picture = fresh[key]
+            // Without a crossfade: there is another picture of the page to be seen, not a sharper one
+            if (picture != null) engine.pictures.put(key, Picture(picture.asImageBitmap(), 0), picture.allocationByteCount.toLong()) else engine.pictures.removeAll { it == key }
+        }
+        if (guide != null) {
+            this.guide.close()
+            links.clear()
+            highlights.clear()
+            this.guide = guide
+            if (isClosed) guide.close()
+        }
+        onShown()
+        drawn++
+        engine.wake()
+    }
+
+    private fun redrawn(piece: Piece): Bitmap? = try {
+        picture(piece, demand?.viewport?.layout?.ratio(piece.page) ?: ratio(firstSize)).also { it.prepareToDraw() }
+    } catch (_: Exception) {
+        // Drawn again as any other piece, which also tells what is wrong
+        null
+    } catch (_: OutOfMemoryError) {
+        null
+    }
+
     fun close() {
+        isClosed = true
         // It would hold the document in memory for as long as the screen lives
         reading.cancel()
         finding?.cancel()

@@ -37,8 +37,11 @@ import sh.hnet.reader.text.SearchQuery
  * The search in an open document (LOGIKA §5g). Kept with the document, never stored. Everything belongs to the main thread, except [next] and what it runs, which are the engine's: a page is searched whenever nothing on the screen or next to it is still to be drawn.
  */
 @Stable
-class DocumentSearch(private val document: DocumentState, private val source: DocumentSource, private val engine: PageEngine, private val scope: CoroutineScope, private val pageCount: Int) {
+class DocumentSearch(private val document: DocumentState, private val opened: () -> DocumentSource, private val engine: PageEngine, private val scope: CoroutineScope, private val pageCount: Int) {
     /** False on a phone whose component doesn't give text. */
+    /** The document's source of now: another one once annotations were saved. */
+    private val source: DocumentSource get() = opened()
+
     val isPossible: Boolean get() = source.givesText
 
     var isOpen by mutableStateOf(false)

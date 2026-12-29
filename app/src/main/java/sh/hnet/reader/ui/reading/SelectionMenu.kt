@@ -31,8 +31,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.R
 
-/** What can be done with the selected text; [onOther] with one of the actions other apps offer. */
-class SelectionActions(val onCopy: () -> Unit, val onShare: () -> Unit, val onSearch: () -> Unit, val onOther: (TextAction) -> Unit)
+/** What can be done with the selected text; [onHighlight]: null where annotations can't be made; [onOther] with one of the actions other apps offer. */
+class SelectionActions(val onCopy: () -> Unit, val onHighlight: (() -> Unit)?, val onShare: () -> Unit, val onSearch: () -> Unit, val onOther: (TextAction) -> Unit)
 
 /**
  * The system's own floating menu at the selected text (the owner, 26 Dec 2026, over the SPEC's toolbar at the bottom). The system finds the place for it over or under the text, hides it while the page moves and when the text isn't on the screen. Laid out where the page view is.
@@ -90,6 +90,7 @@ private class SelectionMenuState(private val selection: TextSelection, private v
         menu.clear()
         fun add(id: Int, title: String) = menu.add(Menu.NONE, id, menu.size, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         add(android.R.id.copy, context.getString(R.string.button_copy))
+        if (actions().onHighlight != null) add(HIGHLIGHT, context.getString(R.string.menu_highlight))
         add(android.R.id.shareText, context.getString(R.string.menu_share))
         add(SEARCH, context.getString(R.string.menu_search_document))
         if (!selection.isWholePage) add(android.R.id.selectAll, context.getString(R.string.menu_select_page))
@@ -100,6 +101,7 @@ private class SelectionMenuState(private val selection: TextSelection, private v
         when (item.itemId) {
             android.R.id.copy -> actions().onCopy()
             android.R.id.shareText -> actions().onShare()
+            HIGHLIGHT -> actions().onHighlight?.invoke()
             SEARCH -> actions().onSearch()
             android.R.id.selectAll -> selection.selectPage()
             else -> actions().onOther(others.getOrNull(item.itemId - FIRST_OTHER) ?: return false)
@@ -119,6 +121,7 @@ private class SelectionMenuState(private val selection: TextSelection, private v
 
     private companion object {
         const val SEARCH = 1
-        const val FIRST_OTHER = 2
+        const val HIGHLIGHT = 2
+        const val FIRST_OTHER = 3
     }
 }

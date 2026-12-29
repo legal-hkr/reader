@@ -2,8 +2,10 @@ package sh.hnet.reader.pages
 
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlinx.serialization.Serializable
 
 /** A part of a page, in fractions of its width and height as it is seen. */
+@Serializable
 data class PageBox(val left: Double, val top: Double, val right: Double, val bottom: Double)
 
 /** Where a link leads. */

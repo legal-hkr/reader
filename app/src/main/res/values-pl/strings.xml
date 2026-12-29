@@ -218,4 +218,36 @@
     <string name="desc_cut_margins">Tekst większy o %1$d%%</string>
     <string name="desc_no_margins">Ten dokument nie ma marginesów do przycięcia</string>
     <string name="desc_checking_margins">Sprawdzanie marginesów…</string>
+
+    <!-- Annotations (stage 6a) -->
+    <string name="tooltip_annotations">Adnotacje</string>
+    <string name="menu_highlight">Zakreśl</string>
+    <string name="content_description_close_annotations">Zamknij adnotacje</string>
+    <string name="content_description_undo">Cofnij</string>
+    <string name="content_description_redo">Ponów</string>
+    <string name="tool_highlighter">Zakreślacz</string>
+    <string name="color_yellow">Żółty</string>
+    <string name="color_green">Zielony</string>
+    <string name="color_blue">Niebieski</string>
+    <string name="color_pink">Różowy</string>
+    <string name="tooltip_delete">Usuń</string>
+    <string name="button_save">Zapisz</string>
+    <string name="button_saving">Zapisywanie…</string>
+    <string name="button_save_copy">Zapisz kopię</string>
+    <string name="msg_annotations_saved">Zapisano adnotacje</string>
+    <string name="error_annotations_not_saved">Nie udało się zapisać adnotacji. Oryginał pozostał bez zmian.</string>
+    <string name="error_annotation_not_changed">Nie udało się zmienić adnotacji.</string>
+    <string name="error_not_annotatable">Dokument jest uszkodzony. Nie można dodać adnotacji.</string>
+    <string name="title_annotate_copy">Dodać adnotacje do kopii?</string>
+    <string name="msg_annotate_copy">Ten plik jest tylko do odczytu. Adnotacje można zapisać w kopii, w miejscu wybranym przy zapisie. Oryginał pozostanie bez zmian.</string>
+    <string name="button_add_to_copy">Dodaj do kopii</string>
+    <string name="title_signed">Zmienić podpisany dokument?</string>
+    <string name="msg_signed">Po zmianie podpis elektroniczny może przestać być ważny. Adnotacje można zapisać w kopii, a podpisany oryginał zostawić bez zmian.</string>
+    <string name="button_change_original">Zmień oryginał</string>
+    <string name="title_original_incomplete">Nie udało się zapisać całego oryginału</string>
+    <string name="msg_original_incomplete">Cały dokument z adnotacjami jest jeszcze w aplikacji. Zapisz go jako kopię.</string>
+    <string name="title_discard_changes">Odrzucić zmiany?</string>
+    <string name="desc_discard_annotations">Adnotacje nie zostały zapisane.</string>
+    <string name="button_keep_editing">Edytuj dalej</string>
+    <string name="button_discard">Odrzuć</string>
 </resources>
