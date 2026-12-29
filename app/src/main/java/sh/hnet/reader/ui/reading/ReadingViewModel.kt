@@ -46,6 +46,7 @@ import sh.hnet.reader.annotations.HighlighterInk
 import sh.hnet.reader.annotations.Ink
 import sh.hnet.reader.annotations.PenInk
 import sh.hnet.reader.annotations.PenWidth
+import sh.hnet.reader.annotations.TextLook
 import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.DocumentFile
@@ -461,7 +462,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                         throw e
                     }
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, margins, began)
+                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, margins, began, app.texts)
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
@@ -570,12 +571,13 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
             annotations.ink = app.preferences.highlighter.first()
             annotations.penInk = app.preferences.pen.first()
             annotations.penWidth = app.preferences.penWidth.first()
+            annotations.textLook = app.preferences.textLook.first()
             fingerprint?.let { app.annotations.draft(it) }?.takeIf { showsAnnotations }?.let { draft ->
                 annotations.open(draft.toCopy || unfinished != null || !app.annotations.isWritable(uri), draft.edits)
             }
             isDraftRead = true
             launch {
-                snapshotFlow { Draft(annotations.edits, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.keep(it, draft) } }
+                snapshotFlow { Draft(annotations.unsaved, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.keep(it, draft) } }
             }
             snapshotFlow { annotations.toHide to annotations.hidden }.filter { (wanted, now) -> wanted != now }.collect { renewing.withLock { hide(document) } }
         }
@@ -664,6 +666,14 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
     fun chooseWidth(width: PenWidth) {
         (state as? ReadingState.Ready)?.document?.annotations?.penWidth = width
         app.appScope.launch { app.preferences.setPenWidth(width) }
+    }
+
+    /** The look of the text being typed, and of those to come. */
+    fun changeText(change: (TextLook) -> TextLook) {
+        val annotations = (state as? ReadingState.Ready)?.document?.annotations ?: return
+        annotations.changeText(change)
+        val look = annotations.textLook
+        app.appScope.launch { app.preferences.setTextLook(look) }
     }
 
     /** Back to reading; what hasn't been saved is gone. */

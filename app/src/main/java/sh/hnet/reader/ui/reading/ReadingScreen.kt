@@ -255,7 +255,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             searching -> search.close()
             strip.isOpen -> opened?.closeBeside()
             // While they are saved there is nothing to go back from
-            annotating -> if (annotations.isSaving) Unit else if (annotations.selected != null) annotations.select(null) else closeAnnotations()
+            annotating -> if (annotations.isSaving) Unit else if (annotations.typing != null) annotations.endTyping() else if (annotations.selected != null) annotations.select(null) else closeAnnotations()
             else -> ways.back()
         }
     }
@@ -297,7 +297,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
 
     val touches = remember { mutableIntStateOf(0) }
     // Over the page alone: a sheet or a dialog is a window of its own and gets the keys itself (LOGIKA §5h, G4)
-    if (volumeKeys && opened != null && !searching && transition.currentState == EnterExitState.Visible && !leaving) VolumeKeys { isForward, isRepeated ->
+    if (volumeKeys && opened != null && !searching && annotations?.typing == null && transition.currentState == EnterExitState.Visible && !leaving) VolumeKeys { isForward, isRepeated ->
         touches.intValue++
         // Held down it goes on once the page has arrived
         if (!isRepeated || !opened.isJumping) ways.turn(isForward)
@@ -398,7 +398,10 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
             val fadeOut = fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec())
             AnimatedContent(if (searching) search else if (annotating) annotations else null, transitionSpec = { fadeIn togetherWith fadeOut }, label = "search") { open ->
                 if (open is DocumentSearch) SearchTopBar(open, edges)
-                else if (open is DocumentAnnotations) AnnotationTopBar(open, edges, onClose = closeAnnotations, onSave = { if (open.toCopy) chooseTarget(forUnfinished = false) else model.saveAnnotations() })
+                else if (open is DocumentAnnotations) AnnotationTopBar(open, edges, onClose = closeAnnotations, onSave = {
+                    open.endTyping()
+                    if (open.toCopy) chooseTarget(forUnfinished = false) else model.saveAnnotations()
+                })
                 else ReadingTopBar(model.name.orEmpty(), opened, model.bookmarks, edges, onClose, onChoosePage = { choosingPage = true }, onBookmark = model::toggleBookmark)
             }
         }
@@ -423,7 +426,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                 StatusCard(stringResource(R.string.status_saving_copy), progress, onStop = model::stopCopying, (if (annotating) overPanel else place.padding(bottom = TOOLBAR_GAP)).padding(horizontal = 16.dp).widthIn(max = 480.dp))
             }
             if (annotations != null) AnimatedVisibility(visible = annotating, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
-                AnnotationPanel(annotations, insets, onInk = model::chooseInk, onWidth = model::chooseWidth, Modifier.onSizeChanged { panelHeight = it.height })
+                AnnotationPanel(annotations, insets, onInk = model::chooseInk, onWidth = model::chooseWidth, onText = model::changeText, Modifier.onSizeChanged { panelHeight = it.height })
             }
             if (search != null) {
                 AnimatedVisibility(visible = searching && !search.isScan && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {

@@ -19,10 +19,18 @@ class PdfEditor(private val structure: PdfStructure) {
         pages.mapNotNull { it.entry as? PdfReference }.distinctBy { it.number }.mapNotNull { ((structure.resolve(it) as? PdfDictionary)?.get("Annots") as? PdfReference)?.number }.groupingBy { it }.eachCount()
     }
 
-    /** How an annotation looks: drawn by [content] in the page's own coordinates, within [box] (left, bottom, right, top). */
-    class Look(box: DoubleArray, val resources: PdfDictionary, val content: ByteArray) {
+    /** How an annotation looks, and the box it stands in: left, bottom, right and top in the page's own coordinates. */
+    sealed class Look(box: DoubleArray) {
         val place = PdfArray(box.map(::PdfNumber))
     }
+
+    /** Drawn by [content] within [room], which is laid over the box; the same one when they are drawn in the page's own coordinates. [source]: the document whose objects the [resources] lead to. */
+    class Drawn(box: DoubleArray, val resources: PdfDictionary, val content: ByteArray, room: DoubleArray = box, val source: PdfStructure? = null) : Look(box) {
+        val room = PdfArray(room.map(::PdfNumber))
+    }
+
+    /** As the object [form] of [source] draws it. */
+    class Copied(box: DoubleArray, val source: PdfStructure, val form: Int) : Look(box)
 
     /** What becomes of an annotation of the file. */
     sealed interface Change
@@ -94,6 +102,7 @@ class PdfEditor(private val structure: PdfStructure) {
             numbers.getOrPut(holders.getValue(annotation.page).stored.number) { ArrayList() } += number
         }
         for (holder in holders.values.distinctBy { it.stored.number }) output.replace(holder.stored, holder.body(more = numbers.getValue(holder.stored.number)))
+        output.requireNumbers()
         requireSound()
         output.finish(trailer(), previous = structure.tableAt, own = structure.fileSize - structure.headerAt)
     }
@@ -154,7 +163,8 @@ class PdfEditor(private val structure: PdfStructure) {
                     val form = output.newNumber()
                     output.addLook(form, change)
                     // The kind stays
-                    stored.with(looks(change, form) + (change.entries - "Subtype"), kept = LASTING)
+                    // Of one that is a text itself nothing it said before stays either
+                    stored.with(looks(change, form) + (change.entries - "Subtype"), kept = if ("Contents" in change.entries) LASTING - TEXTS else LASTING)
                 }
                 is Moved -> stored.with(change.entries + ("Rect" to stored.place(change)), kept = LASTING + LOOKS)
             }
@@ -199,11 +209,22 @@ class PdfEditor(private val structure: PdfStructure) {
             while (true) take(waiting.poll() ?: break)
             packed.remove(stream)
         }
+        output.requireNumbers()
         requireSound()
         output.finish(trailer)
     }
 
-    private fun PdfOutput.addLook(number: Int, annotation: Added) = addStream(number, mapOf("Type" to PdfName("XObject"), "Subtype" to PdfName("Form"), "BBox" to annotation.look.place, "Resources" to annotation.look.resources), annotation.look.content)
+    private fun PdfOutput.addLook(number: Int, annotation: Added) = when (val look = annotation.look) {
+        is Copied -> PdfGraft(look.source, this).run {
+            copy(look.form, number)
+            finish()
+        }
+        is Drawn -> {
+            val graft = look.source?.let { PdfGraft(it, this) }
+            addStream(number, mapOf("Type" to PdfName("XObject"), "Subtype" to PdfName("Form"), "BBox" to look.room, "Resources" to (graft?.value(look.resources) ?: look.resources)), look.content)
+            graft?.finish() ?: Unit
+        }
+    }
 
     /** What an annotation says about its look, which is the object [form]. The place goes with it: programs stretch the one to the other. */
     private fun looks(annotation: Added, form: Int): Map<String, PdfObject> = mapOf("Rect" to annotation.look.place, "AP" to PdfDictionary(mapOf("N" to PdfReference(form, 0))))
@@ -230,7 +251,8 @@ class PdfEditor(private val structure: PdfStructure) {
         for ((key, value) in own) {
             body.write(PdfWriting.bytes(PdfName(key)))
             body.write(' '.code)
-            body.write(PdfWriting.bytes(value))
+            // In an object stream it is encrypted with all the rest
+            body.write(PdfWriting.bytes(value) { text -> structure.protectedBy?.takeIf { !packed }?.encryptString(text, number, generation) ?: text })
             body.write(' '.code)
         }
         body.write(">>".toByteArray())
@@ -270,12 +292,20 @@ class PdfEditor(private val structure: PdfStructure) {
         if (structure.nextNumber + more * 2 + structure.nextNumber / PdfOutput.MOST_PACKED + 2 > MOST_NUMBERS) throw PdfFormatException("Too many objects")
     }
 
+    /** The same once it is known how many objects the looks have brought with them. */
+    private fun PdfOutput.requireNumbers() {
+        if (next + structure.nextNumber / PdfOutput.MOST_PACKED + 2 > MOST_NUMBERS) throw PdfFormatException("Too many objects")
+    }
+
     private companion object {
         const val MOST_STEPS = 32
         const val MOST_NUMBERS = 4_194_304
 
         /** What stays of an annotation that is changed. All else goes: programs keep copies of its lines under names of their own, and there what was erased would still be. */
         val LASTING = setOf("Type", "Subtype", "P", "F", "NM", "M", "CreationDate", "T", "Subj", "Contents", "RC", "DS", "Popup", "IRT", "RT", "CA", "ca", "BM", "OC", "AF", "StructParent", "Lang")
+
+        /** What a text says, in all the ways there are. */
+        val TEXTS = setOf("Contents", "RC", "DS")
 
         /** What tells how it looks: only one that is moved keeps that. */
         val LOOKS = setOf("AP", "AS", "C", "BS", "BE", "Border", "RD")

@@ -39,6 +39,9 @@ data class BackupSettings(
     val highlighter: String? = null,
     val pen: String? = null,
     val penWidth: String? = null,
+    val textInk: String? = null,
+    val textSize: String? = null,
+    val textBackground: Boolean? = null,
     val history: Boolean? = null,
 )
 

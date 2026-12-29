@@ -1,6 +1,10 @@
 package sh.hnet.reader.annotations
 
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.round
 import kotlinx.serialization.Serializable
 import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.PageBox
@@ -35,7 +39,8 @@ enum class PenInk(override val color: Int) : Ink {
     val id: String get() = name.lowercase(Locale.ROOT)
 
     companion object {
-        fun named(name: String?): PenInk = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: RED
+        /** [other]: for a name nobody knows. */
+        fun named(name: String?, other: PenInk = RED): PenInk = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: other
     }
 }
 
@@ -49,6 +54,38 @@ enum class PenWidth(val points: Double) {
 
     companion object {
         fun named(name: String?): PenWidth = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+/** How large a text is written, in points of a sheet of A4. */
+enum class TextSize(private val points: Double) {
+    SMALL(10.0),
+    MEDIUM(14.0),
+    LARGE(20.0);
+
+    val id: String get() = name.lowercase(Locale.ROOT)
+
+    /** On a page of this size: in proportion to it, as a scan may be kept on a sheet of several feet (LOGIKA §5i, T4). */
+    fun on(width: Double, height: Double): Double = max(round(points * min(width, height) / A4_WIDTH * 10), 1.0) / 10
+
+    companion object {
+        private const val A4_WIDTH = 595.0
+
+        fun named(name: String?): TextSize = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MEDIUM
+
+        /** The one a text of [points] on such a page is nearest to. */
+        fun of(points: Double, width: Double, height: Double): TextSize = entries.minBy { abs(it.on(width, height) - points) }
+    }
+}
+
+/** How texts are written: in [color] (0xRRGGBB), and on white or on nothing. */
+data class TextLook(val color: Int = PenInk.BLUE.color, val size: TextSize = TextSize.MEDIUM, val hasBackground: Boolean = true) {
+    /** The name its ink is kept under. */
+    val ink: String get() = (PenInk.entries.firstOrNull { it.color == color } ?: PenInk.BLUE).id
+
+    companion object {
+        /** By what is kept of it; null, or a name from a later version, is as it is at first. */
+        fun of(ink: String?, size: String?, hasBackground: Boolean?) = TextLook(PenInk.named(ink, PenInk.BLUE).color, TextSize.named(size), hasBackground ?: true)
     }
 }
 
@@ -69,6 +106,10 @@ data class Highlight(override val key: AnnotationKey, val lines: List<PageBox>, 
 @Serializable
 data class Drawing(override val key: AnnotationKey, val lines: List<List<InkPoint>>, val color: Int, val width: Double, val opacity: Double = 1.0, val isStraight: Boolean = false) : Annotation
 
+/** A [text] in its [box] of the page as it is seen. [size]: of its letters, in points of the page. [isFixed]: its width was set by hand. */
+@Serializable
+data class TextBox(override val key: AnnotationKey, val box: PageBox, val text: String, val color: Int, val size: Double, val hasBackground: Boolean = true, val isFixed: Boolean = false) : Annotation
+
 /** One of another program that can only be shown and removed; it always is in the file. [boxes]: where it lies. [lines]: what is drawn of it, by the app itself. */
 class ForeignMark(override val key: AnnotationKey, val kind: PageMark.Kind, val boxes: List<PageBox>, val lines: List<PageMark.Line> = emptyList(), val color: Int = 0, val opacity: Double = 1.0) : Annotation
 
@@ -78,13 +119,14 @@ class ForeignMark(override val key: AnnotationKey, val kind: PageMark.Kind, val 
  * @param highlights The new ones, and those of the file that look different now
  * @param removed Those of the file that are to go, of every kind
  * @param drawings As [highlights]
+ * @param texts As [highlights]
  */
 @Serializable
-data class Edits(val highlights: List<Highlight> = emptyList(), val removed: Set<AnnotationKey> = emptySet(), val drawings: List<Drawing> = emptyList()) {
-    val isEmpty: Boolean get() = highlights.isEmpty() && removed.isEmpty() && drawings.isEmpty()
+data class Edits(val highlights: List<Highlight> = emptyList(), val removed: Set<AnnotationKey> = emptySet(), val drawings: List<Drawing> = emptyList(), val texts: List<TextBox> = emptyList()) {
+    val isEmpty: Boolean get() = highlights.isEmpty() && removed.isEmpty() && drawings.isEmpty() && texts.isEmpty()
 
     /** All that are new or look different, the topmost last. */
-    val changed: List<Annotation> get() = highlights + drawings
+    val changed: List<Annotation> get() = highlights + drawings + texts
 
     val pages: Set<Int> get() = (changed.map { it.key } + removed).mapTo(HashSet()) { it.page }
 
@@ -100,18 +142,19 @@ data class Edits(val highlights: List<Highlight> = emptyList(), val removed: Set
     fun changing(annotation: Annotation): Edits = when (annotation) {
         is Highlight -> copy(highlights = highlights.with(annotation))
         is Drawing -> copy(drawings = drawings.with(annotation))
+        is TextBox -> copy(texts = texts.with(annotation))
         is ForeignMark -> this
     }
 
     private fun <T : Annotation> List<T>.with(one: T): List<T> = if (any { it.key == one.key }) map { if (it.key == one.key) one else it } else this + one
 
-    fun removing(key: AnnotationKey): Edits = Edits(highlights.filter { it.key != key }, if (key.place != null) removed + key else removed, drawings.filter { it.key != key })
+    fun removing(key: AnnotationKey): Edits = Edits(highlights.filter { it.key != key }, if (key.place != null) removed + key else removed, drawings.filter { it.key != key }, texts.filter { it.key != key })
 
     /** With nothing left of what this app has added: [own] are those of the file it has put there. Those of other programs are again as the file has them, but what was removed stays so. */
     fun clearing(own: Set<AnnotationKey>): Edits = Edits(removed = removed + own)
 
     /** As if nothing had been done to these. */
-    fun without(keys: Set<AnnotationKey>): Edits = Edits(highlights.filter { it.key !in keys }, removed - keys, drawings.filter { it.key !in keys })
+    fun without(keys: Set<AnnotationKey>): Edits = Edits(highlights.filter { it.key !in keys }, removed - keys, drawings.filter { it.key !in keys }, texts.filter { it.key !in keys })
 }
 
 /** What was done step by step, for Undo and Redo. */

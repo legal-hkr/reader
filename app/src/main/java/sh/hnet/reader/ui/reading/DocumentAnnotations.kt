@@ -1,5 +1,6 @@
 package sh.hnet.reader.ui.reading
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -9,7 +10,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.text.TextLayoutResult
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -30,21 +33,34 @@ import sh.hnet.reader.annotations.PageScale
 import sh.hnet.reader.annotations.PenInk
 import sh.hnet.reader.annotations.PenWidth
 import sh.hnet.reader.annotations.Steps
+import sh.hnet.reader.annotations.TextBox
+import sh.hnet.reader.annotations.TextLook
+import sh.hnet.reader.annotations.TextMeasure
+import sh.hnet.reader.annotations.TextPage
+import sh.hnet.reader.annotations.TextSize
 import sh.hnet.reader.annotations.bounds
+import sh.hnet.reader.annotations.cleanText
 import sh.hnet.reader.annotations.drawing
 import sh.hnet.reader.annotations.erasing
 import sh.hnet.reader.annotations.goesOn
+import sh.hnet.reader.annotations.laidOut
+import sh.hnet.reader.annotations.lineIn
 import sh.hnet.reader.annotations.linesUnder
+import sh.hnet.reader.annotations.looksAs
 import sh.hnet.reader.annotations.marking
 import sh.hnet.reader.annotations.movedBy
+import sh.hnet.reader.annotations.textMargin
 import sh.hnet.reader.annotations.thinned
+import sh.hnet.reader.annotations.widenedTo
 import sh.hnet.reader.annotations.without
+import sh.hnet.reader.document.TextSetter
 import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.structure.AnnotatedPage
 import sh.hnet.reader.structure.PageDrawing
 import sh.hnet.reader.structure.PageHighlight
 import sh.hnet.reader.structure.PageMark
+import sh.hnet.reader.structure.PageText
 import sh.hnet.reader.text.Passage
 
 /** An annotation that is in the file. [canChange]: not one that another program made in a way the app doesn't know. [isInPicture]: the system draws it with its page; all others are drawn over it by the app. */
@@ -59,23 +75,60 @@ class FilePage(val width: Double, val height: Double, val annotations: List<File
                 // One without a color is drawn by the system in the highlighter's usual one
                 is PageHighlight -> FileAnnotation(Highlight(key, one.lines, one.color ?: HighlighterInk.YELLOW.color, one.hasNote), one.canChange, isInPicture = true)
                 is PageDrawing -> FileAnnotation(Drawing(key, one.lines, one.color, one.width, one.opacity, isStraight = one.isInk), one.canChange, isInPicture = !one.isInk)
-                is PageMark -> FileAnnotation(ForeignMark(key, one.kind, one.boxes, one.lines, one.color, one.opacity), one.canChange, isInPicture = one.kind == PageMark.Kind.STAMP)
+                is PageText -> FileAnnotation(TextBox(key, one.box, one.text, one.shape.color, one.shape.size, one.shape.hasBackground, one.shape.isFixed), one.canChange, isInPicture = true)
+                is PageMark -> FileAnnotation(ForeignMark(key, one.kind, one.boxes, one.lines, one.color, one.opacity), one.canChange, isInPicture = one.kind.isPicture)
             }
         })
     }
 }
 
-/** What one finger does (SPEC §6.12.2). With [SELECT] a tap selects an annotation, what is selected can be dragged, and anywhere else the page moves (the owner, 29 Dec 2026). */
-enum class Tool { SELECT, HIGHLIGHTER, PEN, ERASER }
+/** Of another program, and drawn by the system alone: the app can only leave it or take it away. */
+private val PageMark.Kind.isPicture: Boolean get() = this == PageMark.Kind.STAMP || this == PageMark.Kind.TEXT
 
-/** What a pointer that has just come down may begin: one of the tools' work, or moving the drawing that is selected. */
-enum class Hand { MARK, DRAW, ERASE, MOVE }
+/** What one finger does (SPEC §6.12.2). With [SELECT] a tap selects an annotation, what is selected can be dragged, and anywhere else the page moves (the owner, 29 Dec 2026). */
+enum class Tool { SELECT, HIGHLIGHTER, PEN, TEXT, ERASER }
+
+/** What a pointer that has just come down may begin: one of the tools' work, or moving the drawing or the text that is selected, or taking a text by a corner on its left or right side. */
+enum class Hand { MARK, DRAW, ERASE, MOVE, WIDEN_LEFT, WIDEN_RIGHT }
+
+/**
+ * A text while it is typed (LOGIKA §5i, T5, T6).
+ *
+ * @param start What it was when that began; an empty one stands where the user has tapped
+ * @param isNew It isn't on the page yet
+ */
+@Stable
+class Typing(private val start: TextBox, val isNew: Boolean, val page: TextPage, private val measure: TextMeasure) {
+    val key: AnnotationKey get() = start.key
+    val field = TextFieldState(start.text)
+    private val startLook = TextLook(start.color, TextSize.of(start.size, page.width, page.height), start.hasBackground)
+    var look by mutableStateOf(startLook)
+
+    /** As it stands on the page now. */
+    val now: TextBox by derivedStateOf { with(field.text.toString()) }
+
+    private fun with(text: String): TextBox {
+        val size = if (look.size == startLook.size) start.size else look.size.on(page.width, page.height)
+        return start.copy(text = text, color = look.color, size = size, hasBackground = look.hasBackground).laidOut(page, measure)
+    }
+
+    /** The edits with it as it is; [edits] themselves when nothing has changed. */
+    fun on(edits: Edits): Edits {
+        val text = cleanText(field.text)
+        return when {
+            text.isEmpty() -> if (isNew) edits else edits.removing(key)
+            isNew -> edits.changing(with(text).copy(key = edits.newKey(key.page)))
+            text == cleanText(start.text) && look == startLook -> edits
+            else -> edits.changing(with(text))
+        }
+    }
+}
 
 /**
  * The annotations of a document while they are changed (SPEC §6.12, LOGIKA §5i, A8). What is new is drawn over the page; what is changed in the file is first taken off the page ([hidden]) and then drawn in the same way. Kept with the document, so it survives a turn. Everything belongs to the main thread.
  */
 @Stable
-class DocumentAnnotations(private val document: DocumentState, private val scope: CoroutineScope) {
+class DocumentAnnotations(private val document: DocumentState, private val texts: TextSetter, private val scope: CoroutineScope) {
     /** The frame with the tools is open. */
     var isOpen by mutableStateOf(false)
         private set
@@ -94,15 +147,27 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     var penInk by mutableStateOf(PenInk.RED)
     var penWidth by mutableStateOf(PenWidth.MEDIUM)
 
+    /** How the next text will be written. */
+    var textLook by mutableStateOf(TextLook())
+
     var steps by mutableStateOf(Steps(Edits()))
         private set
 
     val edits: Edits get() = steps.now
 
-    /** Whether there is anything to save, a stroke just made too. */
-    val isChanged: Boolean get() = !edits.isEmpty || lifted.isNotEmpty()
+    /** The text that is being typed. */
+    var typing by mutableStateOf<Typing?>(null)
+        private set
 
-    val canUndo: Boolean get() = steps.canUndo || lifted.isNotEmpty()
+    /** With what is being typed. */
+    val unsaved: Edits by derivedStateOf { typing?.on(edits) ?: edits }
+
+    /** Whether there is anything to save, a stroke just made too. */
+    val isChanged: Boolean get() = !unsaved.isEmpty || lifted.isNotEmpty()
+
+    val canUndo: Boolean get() = steps.canUndo || lifted.isNotEmpty() || unsaved != edits
+
+    val canRedo: Boolean get() = steps.canRedo && unsaved == edits
 
     var selected by mutableStateOf<AnnotationKey?>(null)
         private set
@@ -115,17 +180,20 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     val canClear: Boolean get() = own?.let { lifted.isNotEmpty() || edits.clearing(it) != edits } == true
 
     /** Whether a finger may draw or drag from the very edge of the screen. */
-    val takesEdges by derivedStateOf { isOpen && (tool != Tool.SELECT || chosen is Drawing) }
+    val takesEdges by derivedStateOf { isOpen && typing == null && (tool != Tool.SELECT && tool != Tool.TEXT || chosen.canMove) }
+
+    /** Another program's are only selected, to be removed; a highlight belongs to its lines. */
+    private val Annotation?.canMove: Boolean get() = this is Drawing || this is TextBox
 
     /** Those of the file that aren't in the pictures of its pages now. */
     var hidden by mutableStateOf<Set<AnnotationKey>>(emptySet())
 
-    /** What [hidden] is to be: all that is changed, and a drawing that is selected, as it may be dragged at any moment. Those once hidden stay so, as they are drawn over the page all the same; only a stamp the app can't draw comes back when it isn't removed after all. */
+    /** What [hidden] is to be: all that is changed, and a drawing or a text that is selected, as it may be dragged at any moment, or typed anew. Those once hidden stay so, as they are drawn over the page all the same; only what the app can't draw comes back when it isn't removed after all. */
     val toHide by derivedStateOf {
         if (isSaving) return@derivedStateOf hidden
-        val back = hidden.filterTo(HashSet()) { (inFile(it)?.annotation as? ForeignMark)?.kind == PageMark.Kind.STAMP }
-        val dragged = selected?.takeIf { inFile(it)?.annotation is Drawing }
-        hidden - back + (edits.touched + setOfNotNull(dragged)).filter { inFile(it)?.isInPicture != false }
+        val back = hidden.filterTo(HashSet()) { inFile(it)?.annotation?.isPicture == true }
+        val dragged = selected?.takeIf { inFile(it)?.annotation.canMove }
+        hidden - back + (edits.touched + setOfNotNull(dragged, typing?.key?.takeIf { it.place != null })).filter { inFile(it)?.isInPicture != false }
     }
 
     /** A stylus works: then a finger moves the page. */
@@ -138,6 +206,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         byStylus = false
         steps = Steps(edits)
         selected = null
+        typing = null
         own = null
         finding?.cancel()
         finding = scope.launch { own = document.guide.ownAnnotations() }
@@ -147,6 +216,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     fun drop() {
         cancel()
         lifted.toList().forEach { it.cancel() }
+        typing = null
         steps = Steps(Edits())
         selected = null
     }
@@ -166,6 +236,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         val failed = toHide - hidden
         steps = steps.changed { it.without(failed) }
         selected = null
+        if (typing?.key in failed) typing = null
     }
 
     // What is on the pages
@@ -187,7 +258,9 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
             val drawn = stale.filter { it.color == one.color }.flatMap { it.lines }
             one.copy(lines = one.lines.without(drawn)).takeIf { it.lines.isNotEmpty() }
         }
-        return untouched + own
+        // Its own field shows it
+        val typed = typing?.takeIf { !it.isNew }?.key
+        return (untouched + own).filter { it.key != typed }
     }
 
     /** All that can be changed on a page, as it is after [edits]: the topmost last. */
@@ -198,19 +271,48 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
 
     private fun scaleOf(page: Int): PageScale? = document.viewport?.rect(page)?.let { PageScale(it.width.toDouble(), it.height.toDouble(), it.width / (document.annotatedPage(page)?.width ?: USUAL_WIDTH)) }
 
+    /** The size of a page in points, and what may be written on. */
+    private fun textPage(page: Int): TextPage? = document.annotatedPage(page)?.let { TextPage(it.width, it.height, shownOf(page)) }
+
+    /** The same for a [text] that is there: one that lies on a cropped margin may stay on it. */
+    private fun textPage(text: TextBox): TextPage? = textPage(text.key.page)?.let {
+        val box = text.box
+        TextPage(it.width, it.height, PageBox(min(it.room.left, box.left), min(it.room.top, box.top), max(it.room.right, box.right), max(it.room.bottom, box.bottom)))
+    }
+
+    /** The lines of a text, in [sh.hnet.reader.structure.TEXT_UNITS] to a point. */
+    fun lettersOf(text: TextBox): TextLayoutResult = texts.set(text.text, text.size, text.lineIn(textPage(text.key.page) ?: TextPage(USUAL_WIDTH, USUAL_WIDTH)))
+
+    /** The [text] in a box this phone's letters fit in: it may have been written on another phone, or before the system was set to other fonts. */
+    private fun fitting(text: TextBox): TextBox {
+        val on = textPage(text) ?: return text
+        val room = (text.box.height * on.unitsDown).roundToInt() - 2 * textMargin(text.size)
+        return if (texts.measure(text.text, text.size, text.lineIn(on)).height > room + 1) text.laidOut(on, texts::measure) else text
+    }
+
+    /** Where the cursor is in the text being typed, on its page. */
+    fun cursorIn(typing: Typing): PageBox {
+        val now = typing.now
+        val cursor = lettersOf(now).getCursorRect(typing.field.selection.end.coerceIn(0, now.text.length))
+        val margin = textMargin(now.size)
+        fun across(units: Float) = now.box.left + (margin + units) / typing.page.unitsAcross
+        fun down(units: Float) = now.box.top + (margin + units) / typing.page.unitsDown
+        return PageBox(across(cursor.left), down(cursor.top), across(cursor.right), down(cursor.bottom))
+    }
+
     /** How many pixels a point of a page takes on the screen. */
     fun pointOn(page: Int): Double = scaleOf(page)?.point ?: 1.0
 
-    /** The annotation under a finger; [room]: this many pixels beside it are still it. A stamp lies under all others, as it may take the whole page, and is left alone while reading (LOGIKA §5i, P6). */
+    /** The annotation under a finger; [room]: this many pixels beside it are still it. Another program's stamp or text lies under all others, as it may take the whole page, and is left alone while reading (LOGIKA §5i, P6). */
     fun at(point: Offset, room: Float): AnnotationKey? {
         val page = document.pageAt(point) ?: return null
         val scale = scaleOf(page) ?: return null
         val place = onPage(page, point) ?: return null
         val under = changeableOn(page).filter { it.linesUnder(place, place, room.toDouble(), scale).isNotEmpty() }
-        return (under.lastOrNull { !it.isStamp } ?: under.lastOrNull().takeIf { isOpen })?.key
+        return (under.lastOrNull { !it.isPicture } ?: under.lastOrNull().takeIf { isOpen })?.key
     }
 
-    private val Annotation.isStamp: Boolean get() = this is ForeignMark && kind == PageMark.Kind.STAMP
+    private val Annotation.isPicture: Boolean get() = this is ForeignMark && kind.isPicture
 
     /** The one selected, as it is on the screen now. */
     val chosen: Annotation? get() = selected?.let { key -> changeableOn(key.page, withStroke).firstOrNull { it.key == key } }
@@ -219,6 +321,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     fun areaOf(one: Annotation): PageBox = when (one) {
         is Highlight -> one.lines.around()
         is ForeignMark -> one.boxes.around()
+        is TextBox -> one.box
         is Drawing -> one.bounds.let { box ->
             val scale = scaleOf(one.key.page)
             val aside = if (scale == null) 0.0 else one.width * scale.point / 2 / scale.width
@@ -234,12 +337,14 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     /** An annotation is only selected with the tool for that in hand. */
     fun select(key: AnnotationKey?) {
         if (isSaving) return
+        endTyping()
         selected = key
         if (key != null) tool = Tool.SELECT
     }
 
     fun choose(tool: Tool) {
         if (isSaving) return
+        endTyping()
         this.tool = tool
         if (tool != Tool.SELECT) selected = null
     }
@@ -248,9 +353,56 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         val next = when (val one = chosen) {
             is Highlight -> one.takeIf { it.color != ink.color }?.copy(color = ink.color)
             is Drawing -> one.takeIf { it.color != ink.color }?.copy(color = ink.color)
+            is TextBox -> one.takeIf { it.color != ink.color }?.copy(color = ink.color)?.let(::fitting)
             is ForeignMark, null -> null
         }
         if (next != null) step(edits.changing(next))
+    }
+
+    // Texts
+
+    /** A tap means a text now. */
+    val writes: Boolean get() = isOpen && !isSaving && tool == Tool.TEXT
+
+    /** The page was tapped with the tool for texts: one that is there is typed on, [room] pixels beside it too, else a new one begins with its first line under the finger. */
+    fun write(at: Offset, room: Float) {
+        if (!writes) return
+        val page = document.pageAt(at) ?: return
+        val scale = scaleOf(page) ?: return
+        val place = onPage(page, at) ?: return
+        changeableOn(page).lastOrNull { it is TextBox && it.linesUnder(place, place, room.toDouble(), scale).isNotEmpty() }?.let { return type(it as TextBox) }
+        val on = textPage(page) ?: return
+        if (!document.isOnPaper(page, at)) return
+        val size = textLook.size.on(on.width, on.height)
+        val margin = textMargin(size)
+        val left = place.x - margin / on.unitsAcross
+        val top = place.y - (margin + texts.measure("", size, width = 1).height / 2.0) / on.unitsDown
+        typing = Typing(TextBox(AnnotationKey(page), PageBox(left, top, left, top), "", textLook.color, size, textLook.hasBackground), isNew = true, on, texts::measure)
+    }
+
+    /** The text that is selected is typed on. */
+    fun edit() {
+        if (!isSaving) (chosen as? TextBox)?.let(::type)
+    }
+
+    private fun type(text: TextBox) {
+        val on = textPage(text) ?: return
+        selected = null
+        typing = Typing(text, isNew = false, on, texts::measure)
+    }
+
+    /** What was typed stays, as one step; without a change there is none. */
+    fun endTyping() {
+        val next = unsaved
+        typing = null
+        step(next)
+    }
+
+    /** Another look for the text being typed, if there is one, and for those to come. */
+    fun changeText(change: (TextLook) -> TextLook) {
+        if (isSaving) return
+        typing?.let { it.look = change(it.look) }
+        textLook = change(textLook)
     }
 
     fun delete() {
@@ -261,6 +413,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
 
     /** All that this app has added goes, saved or not, in one step: the document is as it was before. */
     fun clear() {
+        endTyping()
         cancel()
         scope.launch {
             // One that still waits for its words has to be a step, or Undo couldn't bring it back
@@ -287,6 +440,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
 
     fun undo() {
         if (isSaving) return
+        endTyping()
         // The last thing done may be a stroke that still waits for the words of its page, unless there are steps made after it
         val last = lifted.lastOrNull()
         if (last != null && last.after == 0) {
@@ -299,7 +453,9 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     }
 
     fun redo() {
-        if (isSaving || !steps.canRedo) return
+        if (isSaving) return
+        endTyping()
+        if (!steps.canRedo) return
         go(steps.redone())
         lifted.forEach { it.after++ }
     }
@@ -421,7 +577,7 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         override fun moveTo(point: InkPoint) {
             val scale = scaleOf(page) ?: return
             for (one in changeableOn(page)) {
-                if (one.isStamp) continue
+                if (one.isPicture) continue
                 val lines = one.linesUnder(last, point, if (one is Drawing) reach else 0.0, scale)
                 if (lines.isNotEmpty()) touched[one.key] = touched[one.key].orEmpty() + lines
             }
@@ -429,15 +585,32 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         }
     }
 
-    /** The [drawing] that is selected goes with the finger. */
-    private inner class Moving(private val drawing: Drawing, private val from: InkPoint) : Stroke(drawing.key.page) {
+    /** The drawing or the text that is selected goes with the finger. */
+    private inner class Moving(private val one: Annotation, private val from: InkPoint) : Stroke(one.key.page) {
         private val shown = shownOf(page)
-        private var moved by mutableStateOf(drawing)
+        private var moved by mutableStateOf(one)
 
-        override fun on(edits: Edits) = if (moved === drawing) edits else edits.changing(moved)
+        override fun on(edits: Edits) = if (moved === one) edits else edits.changing(moved)
 
         override fun moveTo(point: InkPoint) {
-            moved = drawing.movedBy(point.x - from.x, point.y - from.y, shown)
+            val across = point.x - from.x
+            val down = point.y - from.y
+            moved = when (one) {
+                is Drawing -> one.movedBy(across, down, shown)
+                is TextBox -> one.movedBy(across, down, shown)
+                else -> one
+            }
+        }
+    }
+
+    /** A side of the [text] that is selected goes with the finger, and its lines break anew. */
+    private inner class Widening(private val text: TextBox, private val isLeft: Boolean, private val on: TextPage, private val from: InkPoint) : Stroke(text.key.page) {
+        private var now by mutableStateOf(text)
+
+        override fun on(edits: Edits) = if (now === text) edits else edits.changing(now)
+
+        override fun moveTo(point: InkPoint) {
+            now = text.widenedTo((if (isLeft) text.box.left else text.box.right) + point.x - from.x, isLeft, on, texts::measure)
         }
     }
 
@@ -455,14 +628,15 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
     /**
      * What a pointer of a [type] that goes down now does; null: it moves the page.
      *
-     * @param room This many pixels around the selected drawing are still it
-     * @param least The least size it has for a finger, in pixels
+     * @param room This many pixels around what is selected are still it
+     * @param least The least size it, and each of its handles, has for a finger, in pixels
      */
     fun take(at: Offset, type: PointerType, room: Float, least: Float): Hand? {
         val isStylus = type == PointerType.Stylus || type == PointerType.Eraser
         if (isStylus) byStylus = true
         return when {
-            !isOpen || isSaving -> null
+            !isOpen || isSaving || typing != null -> null
+            chosen is TextBox && handleAt(at, room, least) != null -> handleAt(at, room, least)
             isOnChosen(at, room, least) -> Hand.MOVE
             byStylus && !isStylus -> null
             type == PointerType.Eraser -> Hand.ERASE
@@ -470,23 +644,33 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
                 Tool.HIGHLIGHTER -> Hand.MARK
                 Tool.PEN -> Hand.DRAW
                 Tool.ERASER -> Hand.ERASE
-                Tool.SELECT -> null
+                Tool.SELECT, Tool.TEXT -> null
             }
         }
     }
 
+    /** Where what is selected is on the screen, if it can be moved. */
+    private fun chosenArea(): Rect? {
+        val one = chosen.takeIf { it.canMove } ?: return null
+        val page = document.viewport?.rect(one.key.page) ?: return null
+        val area = areaOf(one)
+        return Rect((page.left + area.left * page.width).toFloat(), (page.top + area.top * page.height).toFloat(), (page.left + area.right * page.width).toFloat(), (page.top + area.bottom * page.height).toFloat())
+    }
+
     private fun isOnChosen(at: Offset, room: Float, least: Float): Boolean {
-        val drawing = chosen as? Drawing ?: return false
-        val page = document.viewport?.rect(drawing.key.page) ?: return false
-        if (document.pageAt(at) != drawing.key.page) return false
-        val area = areaOf(drawing)
-        val left = page.left + area.left * page.width
-        val right = page.left + area.right * page.width
-        val top = page.top + area.top * page.height
-        val bottom = page.top + area.bottom * page.height
-        val aside = max(room.toDouble(), (least - (right - left)) / 2)
-        val above = max(room.toDouble(), (least - (bottom - top)) / 2)
-        return at.x in left - aside..right + aside && at.y in top - above..bottom + above
+        val area = chosenArea() ?: return false
+        if (document.pageAt(at) != selected?.page) return false
+        return Rect(area.left - max(room, (least - area.width) / 2), area.top - max(room, (least - area.height) / 2), area.right + max(room, (least - area.width) / 2), area.bottom + max(room, (least - area.height) / 2)).contains(at)
+    }
+
+    /** Which corner of the selected text a finger has taken. The middle of the text is never one, however small it is: there it is moved. */
+    private fun handleAt(at: Offset, room: Float, least: Float): Hand? {
+        val area = chosenArea() ?: return null
+        val inside = min(least / 3, area.width / 4)
+        if (at.x > area.left + inside && at.x < area.right - inside) return null
+        val isLeft = at.x < area.center.x
+        val corners = area.inflate(room).run { if (isLeft) listOf(topLeft, bottomLeft) else listOf(topRight, bottomRight) }
+        return (if (isLeft) Hand.WIDEN_LEFT else Hand.WIDEN_RIGHT).takeIf { corners.any { (it - at).getDistance() <= least / 2 } }
     }
 
     /** The words of the page a finger has just touched: it may be about to mark them. */
@@ -499,17 +683,19 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
      * @param reach How far around it the eraser takes lines, in pixels
      */
     fun begin(hand: Hand, at: Offset, time: Long, reach: Float) {
-        val page = (if (hand == Hand.MOVE) selected?.page else document.pageAt(at)) ?: return
+        val isOfChosen = hand == Hand.MOVE || hand == Hand.WIDEN_LEFT || hand == Hand.WIDEN_RIGHT
+        val page = (if (isOfChosen) selected?.page else document.pageAt(at)) ?: return
         val from = onPage(page, at) ?: return
         // Beside the paper there is nothing to draw on; the highlighter may begin there, as text is marked from its margin
         if (hand == Hand.DRAW && !document.isOnPaper(page, at)) return
-        val drawing = chosen as? Drawing
-        if (hand != Hand.MOVE) selected = null
+        val chosen = chosen
+        if (!isOfChosen) selected = null
         stroke = when (hand) {
             Hand.MARK -> Marking(page, from.offset, ink).also { it.reading = scope.launch { it.read() } }
             Hand.DRAW -> Line(page, from, lastDrawn?.takeIf { (_, ended) -> time - ended <= ONE_DRAWING_MILLIS }?.first)
             Hand.ERASE -> Erasing(page, from, reach.toDouble())
-            Hand.MOVE -> Moving(drawing ?: return, from)
+            Hand.MOVE -> Moving(chosen?.takeIf { it.canMove } ?: return, from)
+            Hand.WIDEN_LEFT, Hand.WIDEN_RIGHT -> (chosen as? TextBox ?: return).let { Widening(it, isLeft = hand == Hand.WIDEN_LEFT, textPage(it) ?: return, from) }
         }
     }
 
@@ -540,8 +726,12 @@ class DocumentAnnotations(private val document: DocumentState, private val scope
         if (next !== edits) step(next)
     }
 
-    /** Waits for the strokes that have ended. */
+    /** Ends the typing, and waits for the strokes that have ended. */
     suspend fun settle() {
+        endTyping()
+        // Those of a draft may be older than the fonts of now; one that is only moved keeps its letters
+        val fitted = edits.texts.associateWith { text -> if ((inFile(text.key)?.annotation as? TextBox)?.let(text::looksAs) == true) text else fitting(text) }
+        if (fitted.any { (old, new) -> old != new }) steps = steps.changed { edits -> edits.copy(texts = edits.texts.map { fitted[it] ?: it }) }
         while (true) (lifted.firstOrNull() ?: return).adding?.join()
     }
 

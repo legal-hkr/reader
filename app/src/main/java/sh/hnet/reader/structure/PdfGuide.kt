@@ -221,11 +221,30 @@ class PdfGuide(private val structure: PdfStructure) {
             if (lines != null && seen != null && (kind == "Ink" || whole.isAround(lines, width))) return PageDrawing(place, seen, color(entry["C"]) ?: 0, width, opacity, isInk = kind == "Ink", canChange)
             return if (kind == "Stamp") PageMark(place, PageMark.Kind.STAMP, listOf(page.seen(whole)), emptyList(), 0, opacity, canChange) else null
         }
+        if (kind == "FreeText") {
+            if (!page.shows(whole)) return null
+            return text(entry, whole, page, place, canChange) ?: PageMark(place, PageMark.Kind.TEXT, listOf(page.seen(whole)), emptyList(), 0, opacity, canChange)
+        }
         val boxes = (lines(entry, whole, MOST_MARKED) ?: listOf(whole)).filter { page.shows(it) }.takeIf { it.isNotEmpty() }?.map { page.seen(it) } ?: return null
         val color = color(entry["C"])
         if (kind != "Highlight") return PageMark(place, if (kind == "Underline") PageMark.Kind.UNDERLINE else PageMark.Kind.STRIKE_OUT, boxes, textLines(entry, whole, page, isUnder = kind == "Underline"), color ?: 0, opacity, canChange)
         return PageHighlight(place, boxes, color, canChange, hasNote = isAnswered || (resolve(entry["Contents"]) as? PdfString)?.bytes?.isNotEmpty() == true)
     }
+
+    /** A text of this app; null when it is another program's, or that one has made it another. */
+    private fun text(entry: PdfDictionary, whole: DoubleArray, page: PdfPage, place: Int, canChange: Boolean): PageText? {
+        val (one, other) = page.point(whole[0], whole[1]) to page.point(whole[2], whole[3])
+        val box = PageBox(minOf(one.x, other.x), minOf(one.y, other.y), maxOf(one.x, other.x), maxOf(one.y, other.y))
+        val written = (resolve(entry["DA"]) as? PdfString)?.let { String(it.bytes, Charsets.ISO_8859_1).trim().split(SPACE) }.orEmpty()
+        val at = written.indexOf("rg")
+        val ink = if (at < 3) null else color(PdfArray(written.subList(at - 3, at).map { PdfNumber(it.toDoubleOrNull() ?: return null) }))
+        val shape = textShape(array(entry[TEXT_SHAPE])?.map(::resolve), box.width * page.seenWidth, box.height * page.seenHeight, ink, hasBackground = array(entry["C"])?.isNotEmpty() == true) ?: return null
+        val text = (resolve(entry["Contents"]) as? PdfString)?.let { PdfTexts.lines(it.bytes) }?.takeIf { it.isNotBlank() } ?: return null
+        return PageText(place, box, text, shape, canChange)
+    }
+
+    /** The object that draws the annotation at [place] of a [page]; null when it is none of its own. */
+    fun lookOf(page: Int, place: Int): Int? = attempt { ((dictionary(dictionary(array(dictionary(pages.getOrNull(page)?.entry)?.get("Annots"))?.getOrNull(place))?.get("AP"))?.get("N")) as? PdfReference)?.number }
 
     /** The lines under a text or through it: they go as the text does, which may be turned. */
     private fun textLines(entry: PdfDictionary, whole: DoubleArray, page: PdfPage, isUnder: Boolean): List<PageMark.Line> {
@@ -341,7 +360,8 @@ class PdfGuide(private val structure: PdfStructure) {
         const val TEXT_LINE = 0.06
 
         /** The annotations the app shows or changes. */
-        val KINDS = setOf("Highlight", "Underline", "StrikeOut", "Ink", "Stamp")
+        val KINDS = setOf("Highlight", "Underline", "StrikeOut", "Ink", "Stamp", "FreeText")
+        val SPACE = Regex("\\s+")
         const val LONGEST_TITLE = 500
         const val NO_TITLE = "…"
 

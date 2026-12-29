@@ -14,6 +14,7 @@ import sh.hnet.reader.structure.PageAnnotation
 import sh.hnet.reader.structure.PageDrawing
 import sh.hnet.reader.structure.PageHighlight
 import sh.hnet.reader.structure.PageMark
+import sh.hnet.reader.structure.PageText
 import sh.hnet.reader.structure.PdfArray
 import sh.hnet.reader.structure.PdfDictionary
 import sh.hnet.reader.structure.PdfEditor
@@ -35,9 +36,9 @@ class AnnotatedDocumentTest {
 
     private fun bytes(name: String) = checkNotNull(javaClass.getResourceAsStream("/structure/$name.pdf")).use { it.readBytes() }
 
-    private fun written(file: ByteArray, edits: Edits): Pair<ByteArray, Long> {
+    private fun written(file: ByteArray, edits: Edits, draw: (TextBox) -> ByteArray = { drawnText(it.text) }): Pair<ByteArray, Long> {
         val out = ByteArrayOutputStream()
-        val keeps = writeAnnotated(ByteArraySource(file), "u", edits, out) { ByteArraySource(out.toByteArray()) }
+        val keeps = writeAnnotated(ByteArraySource(file), "u", edits, out, { text, _, _ -> draw(text) }) { ByteArraySource(out.toByteArray()) }
         return out.toByteArray() to keeps
     }
 
@@ -262,6 +263,134 @@ class AnnotatedDocumentTest {
             val (after, _) = written(bytes(name), edits)
             assertFalse(name, "secret" in everything(after))
             for (page in 0..2) assertEquals(name, 0, found(after, page).size)
+        }
+    }
+
+    /** What the texts are drawn as here: a page with a font of its own, which tells whose letters it has. */
+    private fun drawnText(text: String): ByteArray {
+        val letters = text.filter { it in 'a'..'z' }
+        val content = "% letters of $letters\nBT /F1 140 Tf 35 35 Td (x) Tj ET"
+        val objects = listOf(
+            "<</Type/Catalog/Pages 2 0 R>>",
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 1200 400]/Contents 5 0 R/Resources<</Font<</F1 4 0 R>>>>>>",
+            "<</Type/Font/Subtype/Type1/BaseFont/Letters-$letters>>",
+            "<</Length ${content.length}>>\nstream\n$content\nendstream",
+        )
+        val file = StringBuilder("%PDF-1.4\n")
+        val places = objects.mapIndexed { i, one -> file.length.also { file.append("${i + 1} 0 obj\n$one\nendobj\n") } }
+        val table = file.length
+        file.append("xref\n0 6\n0000000000 65535 f \n").append(places.joinToString("") { "%010d 00000 n \n".format(it) }).append("trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n$table\n%%EOF\n")
+        return file.toString().toByteArray(Charsets.ISO_8859_1)
+    }
+
+    private val note = TextBox(AnnotationKey(0, number = 1), PageBox(0.2, 0.3, 0.4, 0.35), "Zażółć 😀 (a) \\\nsecond", 0x1E88E5, 14.0)
+
+    private fun PageText.on(page: Int) = TextBox(AnnotationKey(page, place), box, text, shape.color, shape.size, shape.hasBackground, shape.isFixed)
+
+    private fun texts(file: ByteArray, page: Int) = found(file, page).filterIsInstance<PageText>().map { it.on(page) }
+
+    private fun assertNear(message: String, wanted: PageBox, box: PageBox) {
+        for ((one, other) in listOf(wanted.left to box.left, wanted.top to box.top, wanted.right to box.right, wanted.bottom to box.bottom)) assertEquals(message, one, other, 0.0001)
+    }
+
+    @Test
+    fun textsAreReadBackAsTheyWereWritten() {
+        for (name in annotated) {
+            val before = bytes(name)
+            val (after, keeps) = written(before, (0..2).fold(Edits()) { edits, page -> edits.changing(note.copy(key = AnnotationKey(page, number = page + 1), hasBackground = page != 1, isFixed = page == 2)) })
+            assertEquals(name, before.size.toLong(), keeps)
+            assertArrayEquals(name, before, after.copyOf(before.size))
+            for (page in 0..2) {
+                val now = texts(after, page).single()
+                assertNear("$name $page", note.box, now.box)
+                assertEquals(name, note.copy(key = now.key, box = now.box, hasBackground = page != 1, isFixed = page == 2), now)
+            }
+            val all = (0..2).map { texts(after, it).single().key }
+            assertArrayEquals(name, before, written(after, all.fold(Edits(), Edits::removing)).first)
+        }
+    }
+
+    @Test
+    fun theSmallestLettersAreReadBackToo() {
+        // The page is 600 points wide; so small are they on one of 34, or of 5
+        for (size in listOf(TextSize.SMALL.on(34.0, 100.0), TextSize.MEDIUM.on(34.0, 100.0), TextSize.SMALL.on(5.0, 5.0), TextSize.LARGE.on(14_400.0, 14_400.0))) {
+            val (after, _) = written(bytes("annotated"), Edits().changing(note.copy(size = size)))
+            assertEquals(size, texts(after, 0).single().size, 0.0001)
+        }
+    }
+
+    @Test
+    fun aTextThatWasNotChangedIsNotDrawnAgain() {
+        for (name in annotated) {
+            val (once, _) = written(bytes(name), Edits().changing(note))
+            val old = texts(once, 0).single()
+            val moved = old.movedBy(0.1, 0.1, PageBox(0.0, 0.0, 1.0, 1.0))
+            // Moved, left alone while another is added, and while the file itself is written anew
+            for (edits in listOf(Edits().changing(moved), Edits().adding(1, lines, red), Edits().adding(1, lines, red).removing(AnnotationKey(0, place = 0)))) {
+                val (after, _) = written(once, edits) { throw AssertionError("Drawn again") }
+                assertNear(name, if (edits.texts.isEmpty()) old.box else moved.box, texts(after, 0).single().box)
+                assertTrue(name, "Letters-aasecond" in everything(after))
+            }
+        }
+    }
+
+    @Test
+    fun nothingIsLeftOfAnEarlierText() {
+        for (name in annotated) {
+            val (once, _) = written(bytes(name), Edits().changing(note).changing(note.copy(key = AnnotationKey(0, number = 2), text = "other")))
+            val (first, second) = texts(once, 0)
+            assertTrue(name, "Letters-aasecond" in everything(once))
+            val (after, _) = written(once, Edits().changing(first.copy(text = "new")).adding(0, lines, red))
+            assertEquals(name, listOf("new", "other"), texts(after, 0).map { it.text })
+            assertFalse(name, "aasecond" in everything(after))
+            assertTrue(name, "Letters-other" in everything(after))
+            val (less, _) = written(once, Edits().removing(second.key))
+            assertFalse(name, "Letters-other" in everything(less))
+            assertTrue(name, "Letters-aasecond" in everything(less))
+        }
+    }
+
+    private val inFile = listOf("texts", "texts-aes-256")
+
+    @Test
+    fun readsTheTextsOfAFile() {
+        for (name in inFile) for (page in 0..2) {
+            val (foreign, own, stretched) = found(bytes(name), page)
+            for (one in listOf(foreign, stretched)) assertEquals(name, PageMark.Kind.TEXT, (one as PageMark).kind)
+            own as PageText
+            assertEquals(name, "secret own", own.text)
+            assertEquals(name, listOf(14.0, true, false), own.shape.run { listOf(size, hasBackground, isFixed) })
+            assertEquals(name, 0x1E88E5, own.shape.color)
+            val (wide, high) = listOf(600.0 to 800.0, 800.0 to 600.0, 500.0 to 700.0)[page]
+            assertEquals(name, 120.0, own.box.width * wide, 0.01)
+            assertEquals(name, 40.0, own.box.height * high, 0.01)
+        }
+    }
+
+    @Test
+    fun aTextOfTheFileItselfIsMovedChangedAndRemoved() {
+        for (name in inFile) for (page in 0..2) {
+            val old = texts(bytes(name), page).single()
+            val moved = old.movedBy(0.05, 0.05, PageBox(0.0, 0.0, 1.0, 1.0))
+            val (after, _) = written(bytes(name), Edits().changing(moved)) { throw AssertionError("Drawn again") }
+            assertNear("$name $page", moved.box, texts(after, page).single().box)
+            val (changed, _) = written(bytes(name), Edits().changing(old.copy(text = "new", color = red)))
+            assertEquals("$name $page", listOf("new" to red), texts(changed, page).map { it.text to it.color })
+            // Of three pages one has nothing of it any more, whatever its program has kept of the text
+            fun count(secret: String, file: ByteArray) = secret.toRegex().findAll(everything(file)).count()
+            for (secret in listOf("secret own", "secret rich")) assertTrue("$name $secret", count(secret, changed) < count(secret, bytes(name)))
+            val (none, _) = written(bytes(name), (0..2).flatMap { on -> (0..2).map { AnnotationKey(on, it) } }.fold(Edits(), Edits::removing))
+            assertFalse(name, "secret" in everything(none))
+        }
+    }
+
+    @Test
+    fun lettersOfTheSystemGoWithTheText() {
+        for (name in annotated) for (page in 0..2) {
+            val (after, _) = written(bytes(name), Edits().changing(note.copy(key = AnnotationKey(page, number = 1)))) { bytes("letters") }
+            assertEquals(name, note.text, texts(after, page).single().text)
+            assertTrue(name, "Roboto" in everything(after))
         }
     }
 

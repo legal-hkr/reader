@@ -51,6 +51,16 @@ fun Drawing.movedBy(across: Double, down: Double, shown: PageBox): Drawing {
     return if (dx == 0.0 && dy == 0.0) this else copy(lines = lines.map { line -> line.map { InkPoint(it.x + dx, it.y + dy).rounded() } })
 }
 
+/** The same for a text. */
+fun TextBox.movedBy(across: Double, down: Double, shown: PageBox): TextBox {
+    val dx = across.coerceIn(min(0.0, shown.left - box.left), max(0.0, shown.right - box.right))
+    val dy = down.coerceIn(min(0.0, shown.top - box.top), max(0.0, shown.bottom - box.bottom))
+    return if (dx == 0.0 && dy == 0.0) this else copy(box = PageBox(box.left + dx, box.top + dy, box.right + dx, box.bottom + dy))
+}
+
+/** Whether this is [old] as it was, only perhaps elsewhere on its page. */
+fun TextBox.looksAs(old: TextBox): Boolean = copy(key = old.key, box = old.box) == old && abs(box.width - old.box.width) < SAME && abs(box.height - old.box.height) < SAME
+
 /** By how much this is [old] moved; null when anything else about it is different. */
 fun Drawing.movedFrom(old: Drawing): InkPoint? {
     if (color != old.color || width != old.width || lines.map { it.size } != old.lines.map { it.size }) return null
@@ -75,6 +85,7 @@ fun Annotation.linesUnder(from: InkPoint, to: InkPoint, room: Double, on: PageSc
             }
         }
         is Highlight -> lines.crossed(a, b, room, on)
+        is TextBox -> listOf(box).crossed(a, b, room, on)
         is ForeignMark -> boxes.crossed(a, b, room, on)
     }
 }

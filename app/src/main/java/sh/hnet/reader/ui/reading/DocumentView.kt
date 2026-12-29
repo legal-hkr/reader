@@ -46,10 +46,13 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -60,6 +63,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -81,6 +86,8 @@ import sh.hnet.reader.annotations.AnnotationKey
 import sh.hnet.reader.annotations.Drawing
 import sh.hnet.reader.annotations.ForeignMark
 import sh.hnet.reader.annotations.Highlight
+import sh.hnet.reader.annotations.TextBox as WrittenText
+import sh.hnet.reader.annotations.textMargin
 import sh.hnet.reader.document.PageMatches
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.pages.Frame
@@ -96,6 +103,7 @@ import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Taps
 import sh.hnet.reader.pages.Viewport
 import sh.hnet.reader.pages.follow
+import sh.hnet.reader.structure.TEXT_UNITS
 import sh.hnet.reader.text.Box as TextBox
 import sh.hnet.reader.text.Found
 
@@ -126,7 +134,7 @@ private const val COLUMN_TANGENT = 0.577f
  * @param room The width it has beside the strip of pages, and the room kept free of a page at both edges as long as it isn't zoomed: the camera's. The view itself is laid out in it with [beside]
  * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
  * @param bottomRoom The one under the last page: the same whether the bars show or not
- * @param keyboard What the keyboard of the search covers, with the toolbar over it, in pixels; read while laying out
+ * @param keyboard What the keyboard of the search covers, with the toolbar over it, or the tools of the annotations, in pixels; read while laying out
  * @param onTap A single tap on the page, [onLink] one on a link, [onAnnotation] one on an annotation that can be changed; null where none can
  * @param onPicture A long press on a page that is only a picture, where there is no text to select
  */
@@ -181,50 +189,61 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
         tick++
     }
 
-    Canvas(
-        modifier
-            .fillMaxSize()
-            .layout { measurable, constraints ->
-                val content = measurable.measure(constraints)
-                measure(IntSize(content.width, content.height))
-                layout(content.width, content.height) { content.place(0, 0) }
+    // Around both, so that the page can be moved by the text being typed too
+    val gestures = Modifier.pointerInput(state, overscroll, zoomSpec, side) {
+        readingGestures(state, overscroll, zoomSpec, haptic, onTap = { tapped() }, onLink = { followed(it) }, onAnnotation = { touched }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
+    }
+    Box(modifier.fillMaxSize().clipToBounds().then(gestures)) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    val content = measurable.measure(constraints)
+                    measure(IntSize(content.width, content.height))
+                    layout(content.width, content.height) { content.place(0, 0) }
+                }
+                .clipToBounds()
+                .overscroll(overscroll)
+                .magnifier(sourceCenter = { selection.lens() }, zoom = lens),
+        ) {
+            // Read here, so that a new picture and a step of the crossfade draw again without composing
+            state.drawn
+            tick
+            val view = state.viewport ?: return@Canvas
+            drawPages(state, colors, view, System.nanoTime())
+            inkPaths.nextFrame()
+            for (page in view.visiblePages()) {
+                if (page in state.failures || !view.layout.isChecked(page)) continue
+                val drawn = annotations.drawnOn(page)
+                if (drawn.isNotEmpty()) within(view, page) { for (one in drawn) drawAnnotation(one, view.rect(page), colors, state.look(page), annotations.pointOn(page), inkPaths, annotations::lettersOf) }
             }
-            .clipToBounds()
-            .overscroll(overscroll)
-            .magnifier(sourceCenter = { selection.lens() }, zoom = lens)
-            .pointerInput(state, overscroll, zoomSpec, side) {
-                readingGestures(state, overscroll, zoomSpec, haptic, onTap = { tapped() }, onLink = { followed(it) }, onAnnotation = { touched }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
-            },
-    ) {
-        // Read here, so that a new picture and a step of the crossfade draw again without composing
-        state.drawn
-        tick
-        val view = state.viewport ?: return@Canvas
-        drawPages(state, colors, view, System.nanoTime())
-        inkPaths.nextFrame()
-        for (page in view.visiblePages()) {
-            if (page in state.failures || !view.layout.isChecked(page)) continue
-            val drawn = annotations.drawnOn(page)
-            if (drawn.isNotEmpty()) within(view, page) { for (one in drawn) drawAnnotation(one, view.rect(page), colors, state.look(page), annotations.pointOn(page), inkPaths) }
-        }
-        annotations.chosen?.takeUnless { view.isAside(it.key.page) }?.let { chosen ->
-            val page = chosen.key.page
-            val area = annotations.areaOf(chosen)
-            within(view.slot(page)) { drawChosen(area, view.rect(page), clearestOn(state.paperOf(page, (chosen as? Highlight)?.lines?.first() ?: area, colors), handles)) }
-        }
-        for (page in view.visiblePages()) search.on(page)?.let { found -> within(view, page) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
-        state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> within(view, page) { drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) } }
-        val on = selection.current?.on?.takeUnless { view.isAside(it.page) } ?: return@Canvas
-        val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
-        val paper = papers.of(on.page, on.size)
-        within(view, on.page) { drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) } }
-        within(view.slot(on.page)) {
-            for (isEnd in listOf(false, true)) {
-                val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
-                if (handle.box.bottom < 0 || handle.box.top > size.height) continue
-                drawHandle(handle, clearestOn(paper(if (isEnd) boxes.last() else boxes.first()), handles))
+            annotations.typing?.takeUnless { view.isAside(it.key.page) }?.now?.let { text ->
+                val page = text.key.page
+                within(view.slot(page)) {
+                    drawTextBox(text, view.rect(page), colors, state.look(page), annotations.pointOn(page), letters = null)
+                    drawChosen(text.box, view.rect(page), clearestOn(state.paperOf(page, text.box, colors), handles), hasHandles = false)
+                }
+            }
+            annotations.chosen?.takeUnless { view.isAside(it.key.page) }?.let { chosen ->
+                val page = chosen.key.page
+                val area = annotations.areaOf(chosen)
+                within(view.slot(page)) { drawChosen(area, view.rect(page), clearestOn(state.paperOf(page, (chosen as? Highlight)?.lines?.first() ?: area, colors), handles), hasHandles = chosen is WrittenText) }
+            }
+            for (page in view.visiblePages()) search.on(page)?.let { found -> within(view, page) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
+            state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> within(view, page) { drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) } }
+            val on = selection.current?.on?.takeUnless { view.isAside(it.page) } ?: return@Canvas
+            val boxes = selected?.takeIf { it.isNotEmpty() } ?: return@Canvas
+            val paper = papers.of(on.page, on.size)
+            within(view, on.page) { drawMarks(on.size, boxes, view.rect(on.page)) { markOn(paper(it), marks) } }
+            within(view.slot(on.page)) {
+                for (isEnd in listOf(false, true)) {
+                    val handle = selection.handle(isEnd, HANDLE.toPx()) ?: continue
+                    if (handle.box.bottom < 0 || handle.box.top > size.height) continue
+                    drawHandle(handle, clearestOn(paper(if (isEnd) boxes.last() else boxes.first()), handles))
+                }
             }
         }
+        annotations.typing?.let { TypingField(state, it, colors) }
     }
 }
 
@@ -281,10 +300,27 @@ private class InkPaths {
 }
 
 /** What the system's picture of the page doesn't have. [point]: how many pixels a point of the page takes. */
-private fun DrawScope.drawAnnotation(one: Annotation, page: PageRect, colors: PageColors, look: PageLook?, point: Double, paths: InkPaths) = when (one) {
+private fun DrawScope.drawAnnotation(one: Annotation, page: PageRect, colors: PageColors, look: PageLook?, point: Double, paths: InkPaths, lettersOf: (WrittenText) -> TextLayoutResult) = when (one) {
     is Highlight -> drawHighlight(one.lines, one.color, page, colors, look)
     is Drawing -> drawDrawing(one, page, colors, look, point, paths)
+    is WrittenText -> drawTextBox(one, page, colors, look, point, lettersOf(one))
     is ForeignMark -> drawTextLines(one, page, colors, look, point)
+}
+
+/** A text as it is or will be in the file; without [letters] only what is behind them. */
+private fun DrawScope.drawTextBox(text: WrittenText, page: PageRect, colors: PageColors, look: PageLook?, point: Double, letters: TextLayoutResult?) {
+    val area = text.box.on(page)
+    if (!area.overlaps(size.toRect())) return
+    val across = text.box.left.coerceIn(0.0, 1.0)
+    val down = text.box.top.coerceIn(0.0, 1.0)
+    if (text.hasBackground) drawRect(colors.shown(OPAQUE or WHITE, look, across, down), area.topLeft, area.size)
+    if (letters == null) return
+    val unit = (point / TEXT_UNITS).toFloat()
+    val margin = textMargin(text.size) * unit
+    withTransform({
+        translate(area.left + margin, area.top + margin)
+        scale(unit, unit, Offset.Zero)
+    }) { drawText(letters, colors.shown(OPAQUE or text.color, look, across, down)) }
 }
 
 /** Lines drawn by hand, as they are or will be in the file. */
@@ -330,11 +366,12 @@ private fun DrawScope.drawHighlight(lines: List<PageBox>, color: Int, page: Page
     drawPath(shape, colors.shown(OPAQUE or color, look, (first.left + first.right) / 2, (first.top + first.bottom) / 2), blendMode = if (isTurned) BlendMode.Lighten else BlendMode.Multiply)
 }
 
-/** Around the annotation that is being changed (SPEC §6.12.4). */
-private fun DrawScope.drawChosen(whole: PageBox, page: PageRect, color: Color) {
+/** Around the annotation that is being changed (SPEC §6.12.4); the width of a text is changed by its corners. */
+private fun DrawScope.drawChosen(whole: PageBox, page: PageRect, color: Color, hasHandles: Boolean) {
     val line = CHOSEN_LINE.toPx()
     val area = whole.on(page).inflate(CHOSEN_ROOM.toPx() + line / 2)
     drawRoundRect(color, area.topLeft, area.size, CornerRadius(CHOSEN_ROOM.toPx()), Stroke(line))
+    if (hasHandles) for (corner in listOf(area.topLeft, area.topRight, area.bottomLeft, area.bottomRight)) drawCircle(color, CHOSEN_CORNER.toPx() / 2, corner)
 }
 
 /** Where a part of a page is on the screen. */
@@ -464,6 +501,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
     // The bars wait for a second tap, so that a double tap doesn't blink them
     var waiting: Job? = null
     var motion: Job? = null
+    var tapOnField: PointerInputChange? = null
 
     fun single() {
         onTap()
@@ -505,16 +543,23 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
     }
 
     awaitEachGesture {
-        val down = awaitFirstDown()
+        val down = awaitFirstDown(requireUnconsumed = false)
+        // The field in which a text is typed takes a finger first. Its are the taps, and a long press with all that follows; a finger that moves before that, or a second one, moves the page, and is taken from the field before it sees it
+        val onField = down.isConsumed
+        // A stylus writes in it, and what follows a second tap selects by words
+        val isRepeatedOnField = onField && tapOnField?.let { down.uptimeMillis - it.uptimeMillis <= viewConfiguration.doubleTapTimeoutMillis && (down.position - it.position).getDistance() <= DOUBLE_TAP_SLOP.toPx() } == true
+        tapOnField = down.takeIf { isRepeatedOnField }
+        if (isRepeatedOnField || onField && down.type != PointerType.Touch) return@awaitEachGesture
+        val pass = if (onField) PointerEventPass.Initial else PointerEventPass.Main
         // The handles lie over links, and a finger on one never scrolls
         val grabbed = selection.take(down.position, HANDLE.toPx(), HANDLE_TOUCH.toPx() / 2)
-        // With something selected a tap ends that, and does nothing else
-        val ends = selection.current != null
+        // With something selected, or a text being typed, a tap ends that, and does nothing else
+        val ends = selection.current != null || annotations.typing != null
         val aimed = state.aimedPage
         // A press stops a fling, and that is all it does. A double tap's zoom goes on under it to its end; it is no tap either
-        val repeated = taps.repeats(down.uptimeMillis, down.position.x, down.position.y)
+        val repeated = !onField && taps.repeats(down.uptimeMillis, down.position.x, down.position.y)
         val stopped = grabbed || repeated || state.flinging || state.zooming
-        val second = taps.pressed(down.uptimeMillis, down.position.x, down.position.y)
+        val second = !onField && taps.pressed(down.uptimeMillis, down.position.x, down.position.y)
         if (second) waiting?.cancel()
         // Until a second finger comes: with two the page is moved
         var hand = if (repeated) null else annotations.take(down.position, down.type, (CHOSEN_ROOM + CHOSEN_LINE).toPx(), HANDLE_TOUCH.toPx())
@@ -524,6 +569,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val selects = !annotations.isOpen || annotations.tool == Tool.SELECT
         val annotation = if (stopped || second || ends || !selects || onAnnotation() == null) null else annotations.at(down.position, ANNOTATION_ROOM.toPx())
         val link = if (stopped || second || ends || annotations.isOpen || annotation != null) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
+        val writes = annotations.writes && !stopped && !second && !ends
         // A stylus comes alone, and is meant from its first touch
         val slop = if (works && down.type != PointerType.Touch) 0f else viewConfiguration.touchSlop
         var stroking = false
@@ -587,8 +633,9 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         }
         try {
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(pass)
                 val pressed = event.changes.filter { it.pressed }
+                if (onField && !dragging && event.changes.first().uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
                 if (pressed.isEmpty()) {
                     up = event.changes.first()
                     // With the lift the tracker knows that the finger had stopped before it
@@ -682,6 +729,7 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         // Taken over by the system (a back swipe, the swipe for the hidden bars): Compose lifts the finger with an event already consumed. Neither a tap nor a throw
         val taken = up !== down && up.isConsumed
         when {
+            onField && !dragging -> tapOnField = up.takeIf { it !== down }
             stroking -> {
                 if (!taken) annotations.finish(up.uptimeMillis)
                 if (taps.interrupted()) single()
@@ -717,7 +765,15 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 onLink(link.second)
             }
             taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) single()
-            ends -> if (!stopped) selection.clear()
+            ends -> if (!stopped) {
+                selection.clear()
+                annotations.endTyping()
+            }
+            // At once: with this tool there is no double tap
+            writes -> {
+                taps.followed(up.uptimeMillis, up.position.x, up.position.y)
+                annotations.write(up.position, ANNOTATION_ROOM.toPx())
+            }
             annotation != null -> {
                 taps.followed(up.uptimeMillis, up.position.x, up.position.y)
                 onAnnotation()?.invoke(annotation)
@@ -751,6 +807,10 @@ private val ERASER_REACH = 16.dp
 /** The frame around an annotation that is being changed, and the room between them. */
 private val CHOSEN_LINE = 2.dp
 private val CHOSEN_ROOM = 6.dp
+
+/** The handles at its corners. */
+private val CHOSEN_CORNER = 12.dp
+private const val WHITE = 0xFFFFFF
 
 /** Two fingers that come down within this time belong together (SPEC §6.12.2). */
 private const val PAIR_MILLIS = 100L

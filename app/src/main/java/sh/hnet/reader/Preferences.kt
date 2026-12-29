@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.retryWhen
 import sh.hnet.reader.annotations.HighlighterInk
 import sh.hnet.reader.annotations.PenInk
 import sh.hnet.reader.annotations.PenWidth
+import sh.hnet.reader.annotations.TextLook
+import sh.hnet.reader.annotations.TextSize
 import sh.hnet.reader.backup.BackupSettings
 
 // A damaged file starts over with the defaults instead of crashing every start (as Dialer)
@@ -60,6 +62,9 @@ class Preferences(private val context: Context) {
     val pen: Flow<PenInk> = stored.map { PenInk.named(it[PEN]) }.distinctUntilChanged()
     val penWidth: Flow<PenWidth> = stored.map { PenWidth.named(it[PEN_WIDTH]) }.distinctUntilChanged()
 
+    /** How texts are written, as they were last. */
+    val textLook: Flow<TextLook> = stored.map { it.textLook }.distinctUntilChanged()
+
     private fun flag(key: Key<Boolean>, missing: Boolean = true): Flow<Boolean> = stored.map { it[key] ?: missing }.distinctUntilChanged()
 
     /** Throws when the settings can't be read: a history that may have been turned off isn't written then. */
@@ -91,6 +96,14 @@ class Preferences(private val context: Context) {
         context.settings.edit { it[PEN_WIDTH] = width.id }
     }
 
+    suspend fun setTextLook(look: TextLook) {
+        context.settings.edit {
+            it[TEXT_INK] = look.ink
+            it[TEXT_SIZE] = look.size.id
+            it[TEXT_BACKGROUND] = look.hasBackground
+        }
+    }
+
     private suspend fun set(key: Key<Boolean>, on: Boolean) {
         context.settings.edit { it[key] = on }
     }
@@ -99,7 +112,7 @@ class Preferences(private val context: Context) {
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, pen = PenInk.named(it[PEN]).id, penWidth = PenWidth.named(it[PEN_WIDTH]).id, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, pen = PenInk.named(it[PEN]).id, penWidth = PenWidth.named(it[PEN_WIDTH]).id, textInk = it.textLook.ink, textSize = it.textLook.size.id, textBackground = it.textLook.hasBackground, history = it[HISTORY] ?: true) }
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
@@ -115,6 +128,9 @@ class Preferences(private val context: Context) {
             settings.highlighter?.let { stored[HIGHLIGHTER] = HighlighterInk.named(it).id }
             settings.pen?.let { stored[PEN] = PenInk.named(it).id }
             settings.penWidth?.let { stored[PEN_WIDTH] = PenWidth.named(it).id }
+            settings.textInk?.let { stored[TEXT_INK] = TextLook.of(it, null, null).ink }
+            settings.textSize?.let { stored[TEXT_SIZE] = TextSize.named(it).id }
+            settings.textBackground?.let { stored[TEXT_BACKGROUND] = it }
         }
     }
 
@@ -131,7 +147,11 @@ class Preferences(private val context: Context) {
         private val HIGHLIGHTER = stringPreferencesKey("highlighter")
         private val PEN = stringPreferencesKey("pen")
         private val PEN_WIDTH = stringPreferencesKey("pen_width")
+        private val TEXT_INK = stringPreferencesKey("text_ink")
+        private val TEXT_SIZE = stringPreferencesKey("text_size")
+        private val TEXT_BACKGROUND = booleanPreferencesKey("text_background")
 
+        private val Stored.textLook: TextLook get() = TextLook.of(this[TEXT_INK], this[TEXT_SIZE], this[TEXT_BACKGROUND])
         private val Stored.minutes: Int get() = (this[SCREEN_ON_TIME] ?: SCREEN_ON_MINUTES).coerceIn(SCREEN_ON_RANGE)
     }
 }

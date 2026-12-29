@@ -13,6 +13,7 @@ import sh.hnet.reader.data.History
 import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.FileAccess
 import sh.hnet.reader.document.Previews
+import sh.hnet.reader.document.TextSetter
 import sh.hnet.reader.pages.PageEngine
 
 class ReaderApplication : Application() {
@@ -23,7 +24,9 @@ class ReaderApplication : Application() {
 
     val files: FileAccess by lazy { FileAccess(this) }
 
-    val annotations: AnnotationFiles by lazy { AnnotationFiles(this, files) }
+    val texts: TextSetter by lazy { TextSetter(this) }
+
+    val annotations: AnnotationFiles by lazy { AnnotationFiles(this, files, texts) }
 
     val history: History by lazy { History(this, preferences) }
 

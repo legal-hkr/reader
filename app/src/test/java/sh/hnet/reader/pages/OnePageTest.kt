@@ -27,6 +27,23 @@ class OnePageTest {
     }
 
     @Test
+    fun theLineTypedIsBroughtBackFromUnderTheKeyboard() {
+        val line = PageBox(0.1, 0.8, 0.5, 0.82)
+        assertEquals(0.0 to 0.0, at(7).wayTo(7, line, 16.0))
+        val view = at(7, frame = upright.copy(bottom = 1400))
+        val (across, down) = view.wayTo(7, line, 16.0)
+        assertEquals(0.0, across, 0.0)
+        val rect = view.movedBy(across, down).rect(7)
+        assertEquals(2856.0 - 1400 - 16, rect.top + 0.82 * rect.height, 1.0)
+        // Turned away from, the page comes back first, and then the line on it
+        val away = view.movedBy(across, down).slidBy(step, 0.0, from = 7).view
+        assertTrue(away.isAside(7))
+        val back = Viewport.at(document, view.frame, away.standing(7))
+        assertFalse(back.isAside(7))
+        assertEquals(rect.top.toDouble(), back.wayTo(7, line, 16.0).let { (x, y) -> back.movedBy(x, y) }.rect(7).top.toDouble(), 1.0)
+    }
+
+    @Test
     fun aHigherOneIsSeenWholeAndGoesWithTheTopBar() {
         val layout = PageLayout.of(5, 2.0)
         val page = at(1, layout = layout)

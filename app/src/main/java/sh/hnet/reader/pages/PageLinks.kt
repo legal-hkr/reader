@@ -6,7 +6,10 @@ import kotlinx.serialization.Serializable
 
 /** A part of a page, in fractions of its width and height as it is seen. */
 @Serializable
-data class PageBox(val left: Double, val top: Double, val right: Double, val bottom: Double)
+data class PageBox(val left: Double, val top: Double, val right: Double, val bottom: Double) {
+    val width: Double get() = right - left
+    val height: Double get() = bottom - top
+}
 
 /** Where a link leads. */
 sealed interface LinkTarget {

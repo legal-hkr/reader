@@ -261,4 +261,12 @@
     <string name="color_black">Czarny</string>
     <string name="color_red">Czerwony</string>
     <string name="button_delete_all_annotations">Usuń wszystkie adnotacje</string>
+
+    <!-- Annotations (stage 6c) -->
+    <string name="tool_text">Tekst</string>
+    <string name="label_text_background">Tło</string>
+    <string name="tooltip_edit">Edytuj</string>
+    <string name="content_description_text_small">Mały tekst</string>
+    <string name="content_description_text_medium">Średni tekst</string>
+    <string name="content_description_text_large">Duży tekst</string>
 </resources>

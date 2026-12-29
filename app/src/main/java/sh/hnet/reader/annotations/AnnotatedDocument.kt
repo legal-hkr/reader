@@ -7,6 +7,7 @@ import sh.hnet.reader.structure.PageAnnotation
 import sh.hnet.reader.structure.PageDrawing
 import sh.hnet.reader.structure.PageHighlight
 import sh.hnet.reader.structure.PageMark
+import sh.hnet.reader.structure.PageText
 import sh.hnet.reader.structure.PdfEditor
 import sh.hnet.reader.structure.PdfFormatException
 import sh.hnet.reader.structure.PdfGuide
@@ -14,17 +15,20 @@ import sh.hnet.reader.structure.PdfInput
 import sh.hnet.reader.structure.PdfPage
 import sh.hnet.reader.structure.PdfReference
 import sh.hnet.reader.structure.PdfStructure
+import sh.hnet.reader.structure.TextShape
 import sh.hnet.reader.structure.drawing
 import sh.hnet.reader.structure.highlight
 import sh.hnet.reader.structure.moved
+import sh.hnet.reader.structure.text
 
 /**
  * Writes the whole new document into [out]: [file] with [edits] (LOGIKA §5i, A1). This app's own annotations are put at the end anew each time; the rest of the file is written anew only when one of those in it changes. Nothing of what was removed or changed is left in it. Throws when that can't be done, or when what was written isn't what it should be.
  *
+ * @param draw Makes a document that shows a text of so many points across and down, as [text] wants it
  * @param written What has been written into [out] so far, to be read
  * @return How many bytes at the beginning are those of [file]
  */
-fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: OutputStream, written: () -> ByteSource): Long {
+fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: OutputStream, draw: (TextBox, width: Double, height: Double) -> ByteArray, written: () -> ByteSource): Long {
     val whole = read(file, password)
     val pages = PdfGuide(whole).pages
     val first = firsts(pages)
@@ -37,6 +41,7 @@ fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: Outpu
     val base = own?.base ?: whole
     // Of the app's own ones those that stay, as they are to look now
     val mine = own?.annotations.orEmpty().filter { it.key !in removed }.map { changed[it.key]?.at(it.key) ?: it } + new
+    val before = own?.annotations.orEmpty().filterIsInstance<TextBox>().associateBy { it.key }
     val isOwn = own?.annotations.orEmpty().mapTo(HashSet()) { it.key }
     val counted = CountingStream(out)
 
@@ -52,14 +57,23 @@ fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: Outpu
             counted,
             turning.entries.groupBy { it.key.page }.mapValues { (page, own) ->
                 val before = guide.annotations(page).associateBy { it.place }
-                own.associate { (key, now) -> key.place!! to change(now, before[key.place]?.asWritten(page), page, pages[page]) }
+                own.associate { (key, now) -> key.place!! to change(now, before[key.place]?.asWritten(page), page, pages[page], draw) }
             },
         )
         if (mine.isEmpty()) null else read(written(), password)
     }
     val keeps = if (from === base) base.fileSize else 0
     if (mine.isNotEmpty() && from != null) {
-        PdfEditor(from).append(mine.map { written(it, it.key.page, pages[it.key.page]) }, counted)
+        val guide = PdfGuide(whole)
+        PdfEditor(from).append(
+            mine.map { one ->
+                val page = one.key.page
+                // A text that wasn't touched keeps its letters: this phone may have others
+                val form = if (one is TextBox && before[one.key]?.let(one::looksAs) == true) guide.lookOf(page, one.key.place!!) else null
+                if (form != null) text(page, pages[page], (one as TextBox).box, one.text, one.shape, whole, form) else written(one, page, pages[page], draw)
+            },
+            counted,
+        )
     }
     check(read(written(), password), counted.count, pages.size, mine.groupBy { it.key.page })
     return keeps
@@ -101,25 +115,31 @@ private fun ownPart(whole: PdfStructure, first: List<Int>): OwnPart? {
 private fun PageAnnotation.asWritten(page: Int): Annotation? = when (this) {
     is PageHighlight -> color?.let { Highlight(AnnotationKey(page, place), lines, it) }
     is PageDrawing -> Drawing(AnnotationKey(page, place), lines, color, width, opacity, isStraight = isInk)
+    is PageText -> TextBox(AnnotationKey(page, place), box, text, shape.color, shape.size, shape.hasBackground, shape.isFixed)
     is PageMark -> null
 }
+
+private val TextBox.shape: TextShape get() = TextShape(color, size, hasBackground, isFixed)
 
 private fun Annotation.at(key: AnnotationKey): Annotation = when (this) {
     is Highlight -> copy(key = key)
     is Drawing -> copy(key = key)
+    is TextBox -> copy(key = key)
     is ForeignMark -> this
 }
 
-private fun written(annotation: Annotation, page: Int, on: PdfPage): PdfEditor.Added = when (annotation) {
+private fun written(annotation: Annotation, page: Int, on: PdfPage, draw: (TextBox, Double, Double) -> ByteArray): PdfEditor.Added = when (annotation) {
     is Highlight -> highlight(page, on, annotation.lines, annotation.color)
     is Drawing -> drawing(page, on, annotation.lines, annotation.color, annotation.width, annotation.opacity, annotation.isStraight)
+    is TextBox -> text(page, on, annotation.box, annotation.text, annotation.shape, draw(annotation, annotation.box.width * on.seenWidth, annotation.box.height * on.seenHeight))
     is ForeignMark -> throw PdfFormatException("Only what the app makes can be written")
 }
 
-/** What becomes of one in the file itself, which was [before] there. A drawing that is only moved keeps its look: another program may have drawn it finer than this one can. */
-private fun change(now: Annotation, before: Annotation?, page: Int, on: PdfPage): PdfEditor.Change {
+/** What becomes of one in the file itself, which was [before] there. A drawing that is only moved keeps its look: another program may have drawn it finer than this one can. So does a text, whose letters may be those of another phone. */
+private fun change(now: Annotation, before: Annotation?, page: Int, on: PdfPage, draw: (TextBox, Double, Double) -> ByteArray): PdfEditor.Change {
+    if (now is TextBox && before is TextBox && now.looksAs(before)) return moved(on, before.box, now.box, now.text, now.shape)
     val by = if (now is Drawing && before is Drawing) now.movedFrom(before) else null
-    return if (by != null) moved(on, (now as Drawing).lines, by) else written(now, page, on)
+    return if (by != null) moved(on, (now as Drawing).lines, by) else written(now, page, on, draw)
 }
 
 private fun read(source: ByteSource, password: String?): PdfStructure = PdfStructure.read(source, password, searches = false)?.takeIf { it.isSound } ?: throw PdfFormatException("The file is damaged")
@@ -137,6 +157,7 @@ private val Annotation.sign: List<Any>
     get() = when (this) {
         is Highlight -> listOf(color)
         is Drawing -> listOf(color, lines.map { it.size })
+        is TextBox -> listOf(color, text)
         is ForeignMark -> listOf(kind)
     }
 

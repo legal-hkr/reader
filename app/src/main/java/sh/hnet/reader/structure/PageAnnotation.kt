@@ -33,9 +33,12 @@ class PageHighlight(override val place: Int, val lines: List<PageBox>, val color
  */
 class PageDrawing(override val place: Int, val lines: List<List<InkPoint>>, val color: Int, val width: Double, val opacity: Double, val isInk: Boolean, override val canChange: Boolean) : PageAnnotation
 
-/** Another one that is only shown. The system shows a stamp, but not the lines under and through a text: those are [lines]. */
+/** A text this app has written, in its [box] of the page as it is seen; a part of that may lie beside it. */
+class PageText(override val place: Int, val box: PageBox, val text: String, val shape: TextShape, override val canChange: Boolean) : PageAnnotation
+
+/** Another one that is only shown. The system shows a stamp and a text, but not the lines under and through a text: those are [lines]. */
 class PageMark(override val place: Int, val kind: Kind, val boxes: List<PageBox>, val lines: List<Line>, val color: Int, val opacity: Double, override val canChange: Boolean) : PageAnnotation {
-    enum class Kind { UNDERLINE, STRIKE_OUT, STAMP }
+    enum class Kind { UNDERLINE, STRIKE_OUT, STAMP, TEXT }
 
     /** One line under a text or through it; [width] in points. */
     class Line(val from: InkPoint, val to: InkPoint, val width: Double)

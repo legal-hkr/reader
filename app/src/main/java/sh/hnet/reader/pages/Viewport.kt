@@ -275,6 +275,14 @@ class Viewport private constructor(val layout: PageLayout, val frame: Frame, val
         return top >= frame.top && bottom <= frame.top + free && left >= 0 && right <= frame.width
     }
 
+    /** How far the document has to be moved, across and down as in [movedBy], for a [part] of a page to be seen clear of the bars with [aside] pixels around it: no further than it takes. Of one that is too large its beginning. */
+    fun wayTo(page: Int, part: PageBox, aside: Double): Pair<Double, Double> {
+        val rect = rect(page)
+        fun way(from: Double, to: Double, first: Int, last: Int) = if (from < first || to - from > last - first) from - first else max(0.0, to - last)
+        val across = if (isWiderThanRoom) way(rect.left + part.left * rect.width - aside, rect.left + part.right * rect.width + aside, 0, frame.width) else 0.0
+        return across to way(rect.top + part.top * rect.height - aside, rect.top + part.bottom * rect.height + aside, frame.top, frame.top + free)
+    }
+
     /** The place where a [part] of a page stands a third of the way down between the bars, at this zoom. Sideways it comes to the middle, unless it is seen already. */
     fun placeShowing(page: Int, part: PageBox): Place {
         val wide = unitOf(page)

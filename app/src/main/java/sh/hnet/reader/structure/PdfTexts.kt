@@ -12,6 +12,10 @@ import java.time.ZoneOffset
 object PdfTexts {
     /** Null when nothing is left to show. */
     fun text(bytes: ByteArray): String? {
+        return decoded(bytes).replace(CONTROL, " ").trim().ifEmpty { null }
+    }
+
+    private fun decoded(bytes: ByteArray): String {
         val text = when {
             bytes.startsWith(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
             bytes.startsWith(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
@@ -19,8 +23,14 @@ object PdfTexts {
             else -> String(CharArray(bytes.size) { character(bytes[it].toInt() and 0xFF) })
         }
         // An escape says the language of what follows
-        return text.replace(LANGUAGE, "").replace(CONTROL, " ").trim().ifEmpty { null }
+        return text.replace(LANGUAGE, "")
     }
+
+    /** A text as it is written, with its lines. */
+    fun written(text: String) = PdfString(byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + text.replace('\n', '\r').toByteArray(Charsets.UTF_16BE))
+
+    /** What [written] has written, or another program in its place; nothing in it is changed but the ends of its lines. */
+    fun lines(bytes: ByteArray): String = decoded(bytes).replace("\r\n", "\n").replace('\r', '\n')
 
     /** An address: plain ASCII by the format, but some programs write other letters as they are, in UTF-8 or in one byte each. */
     fun address(bytes: ByteArray): String = try {

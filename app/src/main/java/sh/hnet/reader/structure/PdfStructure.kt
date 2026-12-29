@@ -160,6 +160,13 @@ class PdfStructure private constructor(private val source: ByteSource, private v
         (now as? PdfStream)?.let { decode(it, number, most = most) }
     }
 
+    /** The bytes of a [stream], the object [number], no longer encrypted but packed as they were. */
+    fun packedContent(stream: PdfStream, number: Int): ByteArray {
+        val length = statedLength(stream, MOST_BYTES) ?: throw PdfFormatException("Stream $number has no certain end")
+        val bytes = input.bytes(stream.start, length.toInt())
+        return encryption?.decryptStream(bytes, number, stream.generation) ?: bytes
+    }
+
     /** The number of the object stream an object is in, 0 when it stands in the file by itself or nowhere. */
     fun streamOf(number: Int): Int = places.getOrElse(number) { 0 }.let { if (it < 0 && it != FREE) (-(it + 1) shr 24).toInt() else 0 }
 

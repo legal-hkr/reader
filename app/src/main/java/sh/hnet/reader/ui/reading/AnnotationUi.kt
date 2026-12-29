@@ -16,14 +16,17 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -40,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -68,6 +72,9 @@ import sh.hnet.reader.annotations.HighlighterInk
 import sh.hnet.reader.annotations.Ink
 import sh.hnet.reader.annotations.PenInk
 import sh.hnet.reader.annotations.PenWidth
+import sh.hnet.reader.annotations.TextBox
+import sh.hnet.reader.annotations.TextLook
+import sh.hnet.reader.annotations.TextSize
 import sh.hnet.reader.ui.components.DialogConfirmButton
 import sh.hnet.reader.ui.components.DialogDismissButton
 import sh.hnet.reader.ui.components.TooltipIconButton
@@ -81,7 +88,7 @@ fun AnnotationTopBar(annotations: DocumentAnnotations, insets: WindowInsets, onC
         navigationIcon = { TooltipIconButton(R.drawable.ic_close, stringResource(R.string.content_description_close_annotations), onClose, enabled = !isSaving) },
         actions = {
             TooltipIconButton(R.drawable.ic_undo, stringResource(R.string.content_description_undo), annotations::undo, enabled = !isSaving && annotations.canUndo)
-            TooltipIconButton(R.drawable.ic_redo, stringResource(R.string.content_description_redo), annotations::redo, enabled = !isSaving && annotations.steps.canRedo)
+            TooltipIconButton(R.drawable.ic_redo, stringResource(R.string.content_description_redo), annotations::redo, enabled = !isSaving && annotations.canRedo)
             Button(onClick = onSave, enabled = !isSaving && annotations.isChanged, modifier = Modifier.padding(horizontal = 8.dp)) {
                 if (isSaving) LoadingIndicator(Modifier.padding(end = 8.dp).size(20.dp))
                 Text(stringResource(if (isSaving) R.string.button_saving else if (annotations.toCopy) R.string.button_save_copy else R.string.button_save))
@@ -92,20 +99,26 @@ fun AnnotationTopBar(annotations: DocumentAnnotations, insets: WindowInsets, onC
     )
 }
 
-/** The tools, and under them the widths and inks of the one in hand, or what can be done with the annotation that is selected. The same height either way, so that the page stays where it is. */
+/** The tools, and under them the widths and inks of the one in hand, or what can be done with the annotation that is selected. While a text is typed its background is in place of the tools, and all of it stands on the keyboard. The same height every time, so that the page stays where it is. */
 @Composable
-fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onInk: (Ink) -> Unit, onWidth: (PenWidth) -> Unit, modifier: Modifier = Modifier) {
+fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onInk: (Ink) -> Unit, onWidth: (PenWidth) -> Unit, onText: ((TextLook) -> TextLook) -> Unit, modifier: Modifier = Modifier) {
     val enabled = !annotations.isSaving
     val chosen = annotations.chosen
+    val typing = annotations.typing
     val window = LocalWindowInfo.current.containerDpSize
     Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
-        val room = Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(horizontal = 16.dp, vertical = 8.dp)
-        val options = @Composable {
-            Row(Modifier.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (chosen != null) {
+        val room = Modifier.windowInsetsPadding(insets.union(WindowInsets.ime).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(horizontal = 16.dp, vertical = 8.dp)
+        val options = @Composable { modifier: Modifier ->
+            Row(modifier.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (typing != null) TextOptions(typing.look, enabled, onText)
+                else if (chosen != null) {
                     when (chosen) {
                         is Highlight -> Inks(HighlighterInk.entries, chosen.color, enabled, annotations::recolor)
                         is Drawing -> Inks(PenInk.entries, chosen.color, enabled, annotations::recolor)
+                        is TextBox -> {
+                            Inks(PenInk.entries, chosen.color, enabled, annotations::recolor)
+                            TooltipIconButton(R.drawable.ic_edit, stringResource(R.string.tooltip_edit), annotations::edit, enabled, IconButtonDefaults.filledTonalIconButtonColors())
+                        }
                         is ForeignMark -> Unit
                     }
                     TooltipIconButton(R.drawable.ic_delete, stringResource(R.string.tooltip_delete), annotations::delete, enabled, IconButtonDefaults.filledTonalIconButtonColors())
@@ -115,6 +128,7 @@ fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onIn
                         Widths(annotations.penWidth, enabled, onWidth)
                         Inks(PenInk.entries, annotations.penInk.color, enabled, onInk)
                     }
+                    Tool.TEXT -> TextOptions(annotations.textLook, enabled, onText)
                     // Without a question: Undo brings them back
                     Tool.SELECT, Tool.ERASER -> FilledTonalButton(onClick = annotations::clear, enabled = enabled && annotations.canClear) {
                         Icon(painterResource(R.drawable.ic_delete_sweep), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
@@ -123,12 +137,14 @@ fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onIn
                 }
             }
         }
+        val first = @Composable { if (typing != null) TextBackground(typing.look, enabled, onText) else Tools(annotations.tool, enabled, annotations::choose) }
         if (window.width > window.height) Row(room.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            Tools(annotations.tool, enabled, annotations::choose)
-            options()
+            first()
+            options(Modifier)
         } else Column(room, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Tools(annotations.tool, enabled, annotations::choose)
-            options()
+            first()
+            // On a screen narrower than usual, or one that shows everything larger
+            options(Modifier.horizontalScroll(rememberScrollState()))
         }
     }
 }
@@ -139,6 +155,7 @@ private val Tool.label: Int
         Tool.SELECT -> R.string.tool_select
         Tool.HIGHLIGHTER -> R.string.tool_highlighter
         Tool.PEN -> R.string.tool_pen
+        Tool.TEXT -> R.string.tool_text
         Tool.ERASER -> R.string.tool_eraser
     }
 
@@ -148,6 +165,7 @@ private val Tool.icon: Int
         Tool.SELECT -> R.drawable.ic_drag_pan
         Tool.HIGHLIGHTER -> R.drawable.ic_ink_highlighter
         Tool.PEN -> R.drawable.ic_ink_pen
+        Tool.TEXT -> R.drawable.ic_title
         Tool.ERASER -> R.drawable.ic_ink_eraser
     }
 
@@ -193,14 +211,46 @@ private val PenWidth.label: Int
 
 /** The widths of the pen as dots, as Gallery has them. */
 @Composable
-private fun Widths(width: PenWidth, enabled: Boolean, onChoose: (PenWidth) -> Unit) {
+private fun Widths(width: PenWidth, enabled: Boolean, onChoose: (PenWidth) -> Unit) = Sizes(PenWidth.entries, width, { it.label }, enabled, onChoose) { one, color -> Box(Modifier.size((6 + one.ordinal * 5).dp).background(color, CircleShape)) }
+
+@get:StringRes
+private val TextSize.label: Int
+    get() = when (this) {
+        TextSize.SMALL -> R.string.content_description_text_small
+        TextSize.MEDIUM -> R.string.content_description_text_medium
+        TextSize.LARGE -> R.string.content_description_text_large
+    }
+
+/** How a text is written: its size as a letter, and its ink. */
+@Composable
+private fun TextOptions(look: TextLook, enabled: Boolean, onText: ((TextLook) -> TextLook) -> Unit) {
+    Sizes(TextSize.entries, look.size, { it.label }, enabled, onChoose = { size -> onText { it.copy(size = size) } }) { one, color -> Icon(painterResource(R.drawable.ic_title), contentDescription = null, tint = color, modifier = Modifier.size((16 + one.ordinal * 6).dp)) }
+    Inks(PenInk.entries, look.color, enabled) { ink -> onText { it.copy(color = ink.color) } }
+}
+
+/** Whether a text stands on white. */
+@Composable
+private fun TextBackground(look: TextLook, enabled: Boolean, onText: ((TextLook) -> TextLook) -> Unit) {
+    Row(
+        Modifier.heightIn(min = 48.dp).toggleable(look.hasBackground, enabled = enabled, role = Role.Switch) { isOn -> onText { it.copy(hasBackground = isOn) } },
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.label_text_background), style = MaterialTheme.typography.bodyLarge)
+        Switch(look.hasBackground, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+/** Three sizes of something, each as a [mark] in the color it is given; the chosen one in a circle. */
+@Composable
+private fun <T> Sizes(sizes: List<T>, chosen: T, label: (T) -> Int, enabled: Boolean, onChoose: (T) -> Unit, mark: @Composable (T, Color) -> Unit) {
     Row(Modifier.selectableGroup()) {
-        for (one in PenWidth.entries) {
-            val isChosen = one == width
-            val name = stringResource(one.label)
+        for (one in sizes) {
+            val isChosen = one == chosen
+            val name = stringResource(label(one))
             Box(Modifier.size(width = 40.dp, height = 48.dp).selectable(isChosen, enabled = enabled, role = Role.RadioButton) { onChoose(one) }.semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
                 if (isChosen) Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape))
-                Box(Modifier.size((6 + one.ordinal * 5).dp).background(if (isChosen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
+                mark(one, if (isChosen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

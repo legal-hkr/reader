@@ -18,7 +18,7 @@ fun highlight(page: Int, on: PdfPage, lines: List<PageBox>, color: Int): PdfEdit
             "C" to PdfArray(parts.map(::PdfNumber)),
             "QuadPoints" to PdfArray(boxes.flatMap { listOf(it[0], it[3], it[2], it[3], it[0], it[1], it[2], it[1]) }.map(::PdfNumber)),
         ),
-        PdfEditor.Look(whole, PdfDictionary(mapOf("ExtGState" to PdfDictionary(mapOf("G" to PdfDictionary(mapOf("BM" to PdfName("Multiply"))))))), content.toString().toByteArray()),
+        PdfEditor.Drawn(whole, PdfDictionary(mapOf("ExtGState" to PdfDictionary(mapOf("G" to PdfDictionary(mapOf("BM" to PdfName("Multiply"))))))), content.toString().toByteArray()),
     )
 }
 

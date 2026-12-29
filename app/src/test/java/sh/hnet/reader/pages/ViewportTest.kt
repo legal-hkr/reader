@@ -47,6 +47,27 @@ class ViewportTest {
     }
 
     @Test
+    fun movesNoFurtherThanAPartOfThePageNeeds() {
+        val view = Viewport.at(document, portrait, Place(20, 0.4, 0.2, 2.0))
+        val rect = view.rect(20)
+        fun part(left: Int, top: Int, right: Int, bottom: Int) = PageBox((left - rect.left).toDouble() / rect.width, (top - rect.top).toDouble() / rect.height, (right - rect.left).toDouble() / rect.width, (bottom - rect.top).toDouble() / rect.height)
+        fun assertWay(across: Int, down: Int, part: PageBox) {
+            val way = view.wayTo(20, part, 10.0)
+            assertEquals(across.toDouble(), way.first, 1.0)
+            assertEquals(down.toDouble(), way.second, 1.0)
+        }
+        assertWay(0, 0, part(100, 400, 200, 500))
+        // Under the top bar and beyond the left edge; under the toolbar and beyond the right one
+        assertWay(-60, -110, part(-50, 200, 0, 300))
+        assertWay(30, 54, part(1250, 2400, 1300, 2500))
+        // Too large: its beginning
+        assertWay(90, 90, part(100, 400, 2000, 4000))
+        // Nothing is free between the bar and the keyboard
+        val covered = Viewport.at(document, portrait.copy(bottom = 2700), view.place())
+        assertEquals(90.0, covered.wayTo(20, part(100, 400, 200, 500), 10.0).second, 1.0)
+    }
+
+    @Test
     fun progressGoesEvenlyByPages() {
         // Pages of very different heights: the thumb's way is the same for each
         val mixed = document.with((0 until 250).associateWith { 0.4 })

@@ -32,6 +32,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize"
             android:screenOrientation="portrait"
             tools:ignore="DiscouragedApi,LockedOrientationActivity">
             <!-- Portrait (family rule) except a document opened from the start screen, which turns with the phone (ui/ReaderApp.kt). Android 16+ ignores it only on large screens (smallest width 600 dp and up), not on phones. -->
@@ -49,6 +50,7 @@
             android:autoRemoveFromRecents="true"
             android:taskAffinity="sh.hnet.reader.document"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
+            android:windowSoftInputMode="adjustResize"
             android:screenOrientation="fullUser"
             android:theme="@style/Theme.Reader.Reading"
             tools:ignore="DiscouragedApi">

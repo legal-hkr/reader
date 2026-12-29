@@ -14,9 +14,13 @@ import java.util.zip.DeflaterOutputStream
  * @param next The first number that is free for new objects
  * @param packs Whether objects may stand inside streams; the table is a stream too then
  */
-internal class PdfOutput(private val out: OutputStream, private var position: Long, private var next: Int, private val packs: Boolean, private val encryption: PdfEncryption?) {
+internal class PdfOutput(private val out: OutputStream, private var position: Long, next: Int, private val packs: Boolean, private val encryption: PdfEncryption?) {
     /** Where an object is: at [place] in the file, or with [stream], as the one of index [place] in it. */
     private class Place(val place: Long, val generation: Int, val stream: Int = 0)
+
+    /** The next number that is free. */
+    var next = next
+        private set
 
     private val places = TreeMap<Int, Place>()
     private val waiting = ArrayList<Pair<Int, ByteArray>>()
@@ -61,12 +65,15 @@ internal class PdfOutput(private val out: OutputStream, private var position: Lo
         write("\nendobj\n")
     }
 
-    fun addStream(number: Int, entries: Map<String, PdfObject>, content: ByteArray) {
-        val packed = deflated(content).let { encryption?.encryptStream(it, number, 0) ?: it }
+    fun addStream(number: Int, entries: Map<String, PdfObject>, content: ByteArray) = addPacked(number, entries + ("Filter" to PdfName("FlateDecode")), deflated(content))
+
+    /** A new stream whose [content] is packed already, as its [entries] say. */
+    fun addPacked(number: Int, entries: Map<String, PdfObject>, content: ByteArray) {
+        val sealed = encryption?.encryptStream(content, number, 0) ?: content
         begin(number, 0)
-        write(PdfWriting.bytes(PdfDictionary(entries + mapOf("Filter" to PdfName("FlateDecode"), "Length" to PdfNumber(packed.size.toDouble())))) { text -> encryption?.encryptString(text, number, 0) ?: text })
+        write(PdfWriting.bytes(PdfDictionary(entries + ("Length" to PdfNumber(sealed.size.toDouble())))) { text -> encryption?.encryptString(text, number, 0) ?: text })
         write("\nstream\n")
-        write(packed)
+        write(sealed)
         write("\nendstream\nendobj\n")
     }
 

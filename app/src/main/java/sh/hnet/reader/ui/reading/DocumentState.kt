@@ -51,6 +51,7 @@ import sh.hnet.reader.document.DocumentGuide
 import sh.hnet.reader.document.DocumentSource
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.document.PageText
+import sh.hnet.reader.document.TextSetter
 import sh.hnet.reader.document.pixels
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.Demand
@@ -90,7 +91,7 @@ import sh.hnet.reader.ui.components.ErrorDetails
  * @param opened When the opening began ([SystemClock.elapsedRealtime]), for the times of a debug build
  */
 @Stable
-class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long) : PageEngine.Client {
+class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long, texts: TextSetter) : PageEngine.Client {
     private val id = ids.incrementAndGet()
 
     /** Another one once annotations were saved, or while some of the file are being changed: [renew]. */
@@ -270,7 +271,7 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     val search = DocumentSearch(this, { this.source }, engine, scope, pageCount)
 
     /** What the reader adds to the document. */
-    val annotations = DocumentAnnotations(this, scope)
+    val annotations = DocumentAnnotations(this, texts, scope)
 
     /** Grows when the reader goes to another place in the document, not when the search does. */
     var moves = 0
@@ -707,6 +708,19 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
                 onLeft()
             }
         }
+    }
+
+    /** Moves the page at once by as much as it takes to see a [part] of it, clear of the bars and the keyboard: the line that is typed. */
+    fun follow(page: Int, part: PageBox, aside: Float) {
+        // In the one-page view the reader may have turned to another page, and typed on
+        viewport?.takeIf { it.isAside(page) }?.let { view ->
+            stopMoving()
+            stand(view.standing(page), null)
+        }
+        val (across, down) = viewport?.wayTo(page, part, aside.toDouble()) ?: return
+        if (across == 0.0 && down == 0.0) return
+        stopMoving()
+        drag(Offset(-across.toFloat(), -down.toFloat()))
     }
 
     /** Back to the very line and zoom the last jump was made from, or without one to the beginning of the document. */

@@ -39,7 +39,7 @@ data class Draft(val edits: Edits, val toCopy: Boolean = false)
  *
  * While the original is written over it is always a beginning of the new document. So whatever ends the work, even the end of the process, it can be gone on with from there: [recover].
  */
-class AnnotationFiles(private val context: Context, private val files: FileAccess) {
+class AnnotationFiles(private val context: Context, private val files: FileAccess, private val texts: TextSetter) {
     private val saving = File(context.noBackupFilesDir, "saving")
     private val drafts = File(context.noBackupFilesDir, "drafts")
     private val drafting = Mutex()
@@ -88,7 +88,7 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
             val keeps = FileOutputStream(path).use { out ->
                 val opened = ArrayList<DocumentFile>()
                 try {
-                    writeAnnotated(file, password, edits, out) { open(path).also { opened += it } }.also { out.fd.sync() }
+                    writeAnnotated(file, password, edits, out, texts::draw) { open(path).also { opened += it } }.also { out.fd.sync() }
                 } finally {
                     opened.forEach { it.close() }
                 }

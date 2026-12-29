@@ -42,7 +42,7 @@ fun drawing(page: Int, on: PdfPage, lines: List<List<InkPoint>>, color: Int, wid
             "BS" to PdfDictionary(mapOf("W" to PdfNumber(width), "S" to PdfName("S"))),
             "InkList" to inkList(placed),
         ),
-        PdfEditor.Look(whole, PdfDictionary(states), content.toString().toByteArray()),
+        PdfEditor.Drawn(whole, PdfDictionary(states), content.toString().toByteArray()),
     )
 }
 
