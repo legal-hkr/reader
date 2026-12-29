@@ -122,7 +122,7 @@ class PdfParser(private val input: PdfInput, var position: Long) {
             if (text.length < 40) text.append(byte.toChar())
             position++
         }
-        return PdfNumber(text.toString().toDoubleOrNull() ?: throw PdfFormatException("Not a number at $position"))
+        return PdfNumber(text.toString().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw PdfFormatException("Not a number at $position"))
     }
 
     private fun name(): PdfName {

@@ -251,4 +251,15 @@
     <string name="desc_discard_annotations">The annotations haven’t been saved.</string>
     <string name="button_keep_editing">Keep editing</string>
     <string name="button_discard">Discard</string>
+
+    <!-- Annotations (stage 6b) -->
+    <string name="tool_select">Select</string>
+    <string name="tool_pen">Pen</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="content_description_size_small">Thin</string>
+    <string name="content_description_size_medium">Medium</string>
+    <string name="content_description_size_large">Thick</string>
+    <string name="color_black">Black</string>
+    <string name="color_red">Red</string>
+    <string name="button_delete_all_annotations">Delete all annotations</string>
 </resources>

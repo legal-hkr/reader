@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,6 +129,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -286,7 +288,9 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val bars = animateFloatAsState(if (barsShown) 1f else 0f, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "bar")
     val camera = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
     val bar = remember(topRoom, camera, barsShown, bars) { BarRoom(topRoom, camera, barsShown) { bars.value.coerceIn(0f, 1f) } }
-    SystemBars(barsShown || flies, onRevealed = { if (!model.barsShown) model.toggleBars() })
+    // With a tool in hand a finger may begin at the very edge of the screen (the owner, 29 Dec 2026)
+    val toEdges = annotations?.takesEdges == true
+    SystemBars(barsShown || flies, toEdges, onRevealed = { if (!model.barsShown) model.toggleBars() })
     // As over Gallery's photos: they fade in once the page has landed. By a tap they slide
     val landed by animateFloatAsState(if (flies) 0f else 1f, if (flies) snap() else MaterialTheme.motionScheme.defaultEffectsSpec(), label = "bars")
     val barsAlpha = Modifier.graphicsLayer { alpha = if (flies) 0f else landed }
@@ -332,8 +336,9 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
                                     }
                                 },
-                                onHighlight = if (showsAnnotations && !searching) ({ key -> model.annotate { select(key) } }) else null,
+                                onAnnotation = if (showsAnnotations && !searching) ({ key -> model.annotate { select(key) } }) else null,
                                 onPicture = { ways.say(R.string.msg_page_is_picture) },
+                                modifier = if (toEdges) Modifier.systemGestureExclusion() else Modifier,
                             )
                             PageStates(document, onShow = { error = it })
                         }
@@ -418,7 +423,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                 StatusCard(stringResource(R.string.status_saving_copy), progress, onStop = model::stopCopying, (if (annotating) overPanel else place.padding(bottom = TOOLBAR_GAP)).padding(horizontal = 16.dp).widthIn(max = 480.dp))
             }
             if (annotations != null) AnimatedVisibility(visible = annotating, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
-                AnnotationPanel(annotations, insets, onInk = model::chooseInk, Modifier.onSizeChanged { panelHeight = it.height })
+                AnnotationPanel(annotations, insets, onInk = model::chooseInk, onWidth = model::chooseWidth, Modifier.onSizeChanged { panelHeight = it.height })
             }
             if (search != null) {
                 AnimatedVisibility(visible = searching && !search.isScan && model.copying == null, enter = slideInVertically(slide) { it }, exit = slideOutVertically(slide) { it }) {
@@ -779,9 +784,11 @@ private fun PageLine(page: Int, count: Int, onChoose: () -> Unit) {
  * Hides the system's bars together with the app's. They are back when the screen is left.
  *
  * The default behavior, not the transient one of the siblings' viewers: with that one the system takes the first Back gesture for a swipe that only shows the bars. In exchange a swipe from the edge brings the bars back for good, so the app's come with them: [onRevealed].
+ *
+ * @param toEdges The page takes the swipes from the sides of the screen for itself. The system leaves an app no more than 200 dp of each side, unless the line of the gestures is hidden in the transient way: so it goes for that time
  */
 @Composable
-private fun SystemBars(shown: Boolean, onRevealed: () -> Unit) {
+private fun SystemBars(shown: Boolean, toEdges: Boolean, onRevealed: () -> Unit) {
     val window: Window = LocalActivity.current?.window ?: return
     val view = LocalView.current
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
@@ -789,9 +796,13 @@ private fun SystemBars(shown: Boolean, onRevealed: () -> Unit) {
     val revealed by rememberUpdatedState(onRevealed)
     // Under the lock screen or another window the bars are that one's
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(controller, shown) {
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        if (shown) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
+    LaunchedEffect(controller, shown, toEdges) {
+        val gestures = ViewCompat.getRootWindowInsets(view)?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemGestures())
+        // The buttons of the other navigation are in nobody's way
+        val hidesLine = shown && toEdges && gestures != null && (gestures.left > 0 || gestures.right > 0)
+        controller.systemBarsBehavior = if (hidesLine) WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE else WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        if (shown) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
+        if (shown && !hidesLine) controller.show(WindowInsetsCompat.Type.navigationBars()) else controller.hide(WindowInsetsCompat.Type.navigationBars())
     }
     // Whether they have gone since they were told to. Kept while another window has the focus: the swipe that brings them back may pull the notifications down as well
     var gone by remember(controller) { mutableStateOf(false) }
@@ -808,7 +819,12 @@ private fun SystemBars(shown: Boolean, onRevealed: () -> Unit) {
         snapshotFlow { visible }.first { it }
         revealed()
     }
-    DisposableEffect(controller) { onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) } }
+    DisposableEffect(controller) {
+        onDispose {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 }
 
 /** A blank page at once; the loading shape only when it takes longer (SPEC §6.6). [paper]: null until it is known whether pages are dark. */

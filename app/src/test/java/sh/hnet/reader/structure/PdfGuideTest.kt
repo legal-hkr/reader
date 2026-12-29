@@ -28,6 +28,30 @@ class PdfGuideTest {
     }
 
     @Test
+    fun inkOnAPageOfNoSizeIsNoDrawing() {
+        fun file(width: String, point: String) = """
+            %PDF-1.4
+            1 0 obj
+            << /Type /Catalog /Pages 2 0 R >>
+            endobj
+            2 0 obj
+            << /Type /Pages /Kids [3 0 R] /Count 1 >>
+            endobj
+            3 0 obj
+            << /Type /Page /MediaBox [0 0 $width 800] /Annots [4 0 R] >>
+            endobj
+            4 0 obj
+            << /Subtype /Ink /Rect [0 0 10 10] /InkList [[1 1 $point 5]] >>
+            endobj
+            trailer
+            << /Root 1 0 R /Size 5 >>
+        """.trimIndent().toByteArray()
+        assertEquals(1, guide(file("600", "9")).annotations(0).size)
+        assertEquals(0, guide(file("1e-310", "1000000")).annotations(0).size)
+        assertEquals(0, guide(file("600", "1e999")).annotations(0).size)
+    }
+
+    @Test
     fun readsTheContents() {
         for ((name, password) in listOf("guide" to null, "guide-protected" to "haslo")) {
             val contents = guide(bytes(name), password).read()

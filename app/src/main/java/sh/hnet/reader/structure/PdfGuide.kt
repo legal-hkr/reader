@@ -1,11 +1,14 @@
 package sh.hnet.reader.structure
 
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.ContentsEntry
+import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.LinkTarget
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
@@ -191,20 +194,75 @@ class PdfGuide(private val structure: PdfStructure) {
 
     // The annotations
 
-    /** The highlights on a page as it is seen, those of this app and of others, that can be seen there. */
-    fun highlights(page: Int): List<PageHighlight> {
+    fun annotated(page: Int): AnnotatedPage? = pages.getOrNull(page)?.let { AnnotatedPage(it.seenWidth, it.seenHeight, annotations(page)) }
+
+    /** The annotations on a page as it is seen, those of this app and of others, that can be seen there; only the kinds the app shows or changes. */
+    fun annotations(page: Int): List<PageAnnotation> {
         val shown = pages.getOrNull(page) ?: return emptyList()
         val annotations = array(dictionary(shown.entry)?.get("Annots")) ?: return emptyList()
         val answered = annotations.mapNotNullTo(HashSet()) { attempt { (dictionary(it)?.get("IRT") as? PdfReference)?.number } }
-        return annotations.mapIndexedNotNull { place, value -> attempt { highlight(value, shown, place, value is PdfReference && value.number in answered) } }
+        return annotations.mapIndexedNotNull { place, value -> attempt { annotation(value, shown, place, value is PdfReference && value.number in answered) } }
     }
 
-    private fun highlight(value: PdfObject, page: PdfPage, place: Int, isAnswered: Boolean): PageHighlight? {
-        val highlight = dictionary(value)?.takeIf { name(it["Subtype"]) == "Highlight" } ?: return null
-        if ((number(highlight["F"]) ?: 0.0).toInt() and HIDDEN != 0) return null
-        val whole = box(highlight["Rect"]) ?: return null
-        val boxes = (lines(highlight, whole, MOST_MARKED) ?: listOf(whole)).filter { page.shows(it) }.takeIf { it.isNotEmpty() } ?: return null
-        return PageHighlight(place, boxes.map { page.seen(it) }, color(highlight["C"]), canChange = value is PdfReference, hasNote = isAnswered || (resolve(highlight["Contents"]) as? PdfString)?.bytes?.isNotEmpty() == true)
+    private fun annotation(value: PdfObject, page: PdfPage, place: Int, isAnswered: Boolean): PageAnnotation? {
+        val entry = dictionary(value) ?: return null
+        val kind = name(entry["Subtype"]).takeIf { it in KINDS } ?: return null
+        if ((number(entry["F"]) ?: 0.0).toInt() and HIDDEN != 0) return null
+        val whole = box(entry["Rect"]) ?: return null
+        val canChange = value is PdfReference
+        val opacity = (number(entry["CA"]) ?: 1.0).coerceIn(0.0, 1.0)
+        if (kind == "Ink" || kind == "Stamp") {
+            if (!page.shows(whole)) return null
+            val width = width(entry)
+            val lines = inkLines(entry)
+            // On a page of next to no size a point may be infinitely far
+            val seen = lines?.map { line -> line.map { (x, y) -> page.point(x, y) } }?.takeIf { all -> all.all { line -> line.all { it.x.isFinite() && it.y.isFinite() } } }
+            // A stamp with lines is this app's; one another program has moved or stretched no longer lies where they do, and is a stamp like any other
+            if (lines != null && seen != null && (kind == "Ink" || whole.isAround(lines, width))) return PageDrawing(place, seen, color(entry["C"]) ?: 0, width, opacity, isInk = kind == "Ink", canChange)
+            return if (kind == "Stamp") PageMark(place, PageMark.Kind.STAMP, listOf(page.seen(whole)), emptyList(), 0, opacity, canChange) else null
+        }
+        val boxes = (lines(entry, whole, MOST_MARKED) ?: listOf(whole)).filter { page.shows(it) }.takeIf { it.isNotEmpty() }?.map { page.seen(it) } ?: return null
+        val color = color(entry["C"])
+        if (kind != "Highlight") return PageMark(place, if (kind == "Underline") PageMark.Kind.UNDERLINE else PageMark.Kind.STRIKE_OUT, boxes, textLines(entry, whole, page, isUnder = kind == "Underline"), color ?: 0, opacity, canChange)
+        return PageHighlight(place, boxes, color, canChange, hasNote = isAnswered || (resolve(entry["Contents"]) as? PdfString)?.bytes?.isNotEmpty() == true)
+    }
+
+    /** The lines under a text or through it: they go as the text does, which may be turned. */
+    private fun textLines(entry: PdfDictionary, whole: DoubleArray, page: PdfPage, isUnder: Boolean): List<PageMark.Line> {
+        val (left, bottom, right, top) = whole
+        // As with the boxes: corners that don't lie in the annotation are of no use
+        val quads = if (lines(entry, whole, MOST_MARKED) == null) emptyList() else array(entry["QuadPoints"]).orEmpty().take(8 * MOST_MARKED).map { number(it) ?: 0.0 }.chunked(8).filter { it.size == 8 }
+        return quads.ifEmpty { listOf(listOf(left, top, right, top, left, bottom, right, bottom)) }.map { quad ->
+            val (a, b, c, d) = quad.chunked(2).map { (x, y) -> InkPoint(x, y) }
+            // Most programs name the corners as one writes, the upper two and then the lower two; the standard has them go around from the lower left one
+            val goesAround = (b.x - a.x) * (d.x - c.x) + (b.y - a.y) * (d.y - c.y) < 0
+            val (upper, lower) = if (goesAround) (d to c) to (a to b) else (a to b) to (c to d)
+            val height = hypot(upper.first.x - lower.first.x, upper.first.y - lower.first.y)
+            val up = if (isUnder) TEXT_LINE else 0.5
+            fun at(low: InkPoint, high: InkPoint) = page.point(low.x + (high.x - low.x) * up, low.y + (high.y - low.y) * up)
+            PageMark.Line(at(lower.first, upper.first), at(lower.second, upper.second), TEXT_LINE * height)
+        }
+    }
+
+    /** How thick an annotation's lines are, in points. */
+    private fun width(entry: PdfDictionary): Double = (dictionary(entry["BS"])?.let { number(it["W"]) } ?: array(entry["Border"])?.getOrNull(2)?.let(::number) ?: 1.0).coerceIn(0.0, MOST_WIDTH)
+
+    /** The points of a drawing's lines, in the page's own coordinates; null when it has none, or too many to be drawn with each frame. */
+    private fun inkLines(entry: PdfDictionary): List<List<Pair<Double, Double>>>? {
+        var left = MOST_POINTS
+        val lines = array(entry["InkList"])?.mapNotNull { line ->
+            val numbers = array(line).orEmpty()
+            left -= numbers.size / 2
+            if (left < 0) return null
+            numbers.chunked(2).filter { it.size == 2 }.map { (x, y) -> (number(x) ?: return null) to (number(y) ?: return null) }.also { points -> if (points.any { (x, y) -> abs(x) > FAR || abs(y) > FAR }) return null }.takeIf { it.isNotEmpty() }
+        }
+        return lines?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun DoubleArray.isAround(lines: List<List<Pair<Double, Double>>>, width: Double): Boolean {
+        val points = lines.flatten()
+        val sides = doubleArrayOf(points.minOf { it.first } - width / 2, points.minOf { it.second } - width / 2, points.maxOf { it.first } + width / 2, points.maxOf { it.second } + width / 2)
+        return indices.all { abs(this[it] - sides[it]) <= 1 }
     }
 
     /** 0xRRGGBB; null when none is named. */
@@ -273,6 +331,17 @@ class PdfGuide(private val structure: PdfStructure) {
 
         /** A highlight may lie over a whole page of a table. */
         const val MOST_MARKED = 10_000
+        const val MOST_POINTS = 100_000
+        const val MOST_WIDTH = 100.0
+
+        /** No page reaches so far, in points. */
+        const val FAR = 1_000_000.0
+
+        /** A line under a text or through it, as a part of the text's height. */
+        const val TEXT_LINE = 0.06
+
+        /** The annotations the app shows or changes. */
+        val KINDS = setOf("Highlight", "Underline", "StrikeOut", "Ink", "Stamp")
         const val LONGEST_TITLE = 500
         const val NO_TITLE = "…"
 

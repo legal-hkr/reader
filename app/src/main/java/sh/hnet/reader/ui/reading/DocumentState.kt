@@ -124,8 +124,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     // By pages: those that have been on the screen
     private val links = HashMap<Int, List<PageLink>>()
 
-    /** The highlights the file has, by pages, in the same way. */
-    private val highlights = mutableStateMapOf<Int, List<FileHighlight>>()
+    /** The annotations the file has, by pages, in the same way. */
+    private val annotated = mutableStateMapOf<Int, FilePage>()
 
     /** The link a finger is on, with its page. */
     var pressed by mutableStateOf<Pair<Int, PageLink>?>(null)
@@ -303,7 +303,7 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
             snapshotFlow { this@DocumentState.guide to viewport?.visiblePages() }.collectLatest { (guide, pages) ->
                 pages?.forEach { page ->
                     if (page !in links) guide.links(page).let { if (guide === this@DocumentState.guide) links[page] = it }
-                    if (page !in highlights) guide.highlights(page).let { if (guide === this@DocumentState.guide) highlights[page] = it.map { one -> FileHighlight.of(page, one) } }
+                    if (page !in annotated) guide.annotated(page)?.let { if (guide === this@DocumentState.guide) annotated[page] = FilePage.of(page, it) }
                 }
             }
         }
@@ -985,10 +985,14 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
         return linkUnder(links[page].orEmpty(), view.rect(page), at.x.toDouble(), at.y.toDouble(), least.toDouble())?.let { page to it }
     }
 
-    fun highlightsOf(page: Int): List<FileHighlight> = highlights[page].orEmpty()
+    /** The annotations a page has in the file; null until they are read. */
+    fun annotatedPage(page: Int): FilePage? = annotated[page]
 
     /** The page at a point of the screen; null between two pages. */
     fun pageAt(at: Offset): Int? = viewport?.let { pageAt(it, at) }
+
+    /** Whether a point of the screen is on what is shown of a [page]. */
+    fun isOnPaper(page: Int, at: Offset): Boolean = viewport?.window(page)?.let { at.x >= it.left && at.x <= it.right && at.y >= it.top && at.y <= it.bottom } == true
 
     private fun pageAt(view: Viewport, at: Offset): Int? = view.pageAt(at.x.toDouble(), at.y.toDouble())
 
@@ -1044,6 +1048,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
      * @param onShown In the same moment as the pages change
      */
     suspend fun renew(pages: Set<Int>, guide: DocumentGuide?, open: () -> DocumentSource, onShown: () -> Unit) {
+        // What the app draws over the pages by itself mustn't be missing for a moment
+        val read = guide?.let { new -> viewport?.visiblePages()?.mapNotNull { page -> new.annotated(page)?.let { page to FilePage.of(page, it) } } }
         val (stale, fresh) = engine.run {
             check(!isClosed) { "The document is closed" }
             val next = open()
@@ -1061,7 +1067,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
         if (guide != null) {
             this.guide.close()
             links.clear()
-            highlights.clear()
+            annotated.clear()
+            read?.let(annotated::putAll)
             this.guide = guide
             if (isClosed) guide.close()
         }

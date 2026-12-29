@@ -2,20 +2,26 @@
 
 package sh.hnet.reader.ui.reading
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -23,19 +29,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +61,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import sh.hnet.reader.R
+import sh.hnet.reader.annotations.Drawing
+import sh.hnet.reader.annotations.ForeignMark
+import sh.hnet.reader.annotations.Highlight
 import sh.hnet.reader.annotations.HighlighterInk
+import sh.hnet.reader.annotations.Ink
+import sh.hnet.reader.annotations.PenInk
+import sh.hnet.reader.annotations.PenWidth
 import sh.hnet.reader.ui.components.DialogConfirmButton
 import sh.hnet.reader.ui.components.DialogDismissButton
 import sh.hnet.reader.ui.components.TooltipIconButton
@@ -73,65 +92,139 @@ fun AnnotationTopBar(annotations: DocumentAnnotations, insets: WindowInsets, onC
     )
 }
 
-/** The tools and their inks, or what can be done with the highlight that is selected. The same height either way, so that the page stays where it is. */
+/** The tools, and under them the widths and inks of the one in hand, or what can be done with the annotation that is selected. The same height either way, so that the page stays where it is. */
 @Composable
-fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onInk: (HighlighterInk) -> Unit, modifier: Modifier = Modifier) {
+fun AnnotationPanel(annotations: DocumentAnnotations, insets: WindowInsets, onInk: (Ink) -> Unit, onWidth: (PenWidth) -> Unit, modifier: Modifier = Modifier) {
     val enabled = !annotations.isSaving
     val chosen = annotations.chosen
     val window = LocalWindowInfo.current.containerDpSize
     Surface(shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
         val room = Modifier.windowInsetsPadding(insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)).padding(horizontal = 16.dp, vertical = 8.dp)
-        val tool = @Composable {
-            if (chosen == null) HighlighterButton(annotations.marks, enabled) { annotations.marks = it }
-            else FilledTonalButton(onClick = annotations::delete, enabled = enabled) {
-                Icon(painterResource(R.drawable.ic_delete), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Text(stringResource(R.string.tooltip_delete), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+        val options = @Composable {
+            Row(Modifier.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (chosen != null) {
+                    when (chosen) {
+                        is Highlight -> Inks(HighlighterInk.entries, chosen.color, enabled, annotations::recolor)
+                        is Drawing -> Inks(PenInk.entries, chosen.color, enabled, annotations::recolor)
+                        is ForeignMark -> Unit
+                    }
+                    TooltipIconButton(R.drawable.ic_delete, stringResource(R.string.tooltip_delete), annotations::delete, enabled, IconButtonDefaults.filledTonalIconButtonColors())
+                } else when (annotations.tool) {
+                    Tool.HIGHLIGHTER -> Inks(HighlighterInk.entries, annotations.ink.color, enabled, onInk)
+                    Tool.PEN -> {
+                        Widths(annotations.penWidth, enabled, onWidth)
+                        Inks(PenInk.entries, annotations.penInk.color, enabled, onInk)
+                    }
+                    // Without a question: Undo brings them back
+                    Tool.SELECT, Tool.ERASER -> FilledTonalButton(onClick = annotations::clear, enabled = enabled && annotations.canClear) {
+                        Icon(painterResource(R.drawable.ic_delete_sweep), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                        Text(stringResource(R.string.button_delete_all_annotations), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    }
+                }
             }
         }
-        val inks = @Composable {
-            Inks(if (chosen == null) annotations.ink.color else chosen.color, enabled) {
-                if (chosen != null) return@Inks annotations.recolor(it)
-                onInk(it)
-                // A color is taken to mark with it
-                annotations.marks = true
-            }
-        }
-        if (window.width > window.height) Row(room, horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            tool()
-            inks()
+        if (window.width > window.height) Row(room.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            Tools(annotations.tool, enabled, annotations::choose)
+            options()
         } else Column(room, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            tool()
-            inks()
+            Tools(annotations.tool, enabled, annotations::choose)
+            options()
         }
-    }
-}
-
-@Composable
-private fun HighlighterButton(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    // One container level above the panel, as Gallery's tools: M3's own is that very color
-    ToggleButton(checked, onChange, enabled = enabled, colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
-        Icon(painterResource(R.drawable.ic_ink_highlighter), contentDescription = null, modifier = Modifier.size(ToggleButtonDefaults.IconSize))
-        Text(stringResource(R.string.tool_highlighter), modifier = Modifier.padding(start = ToggleButtonDefaults.IconSpacing), maxLines = 1)
     }
 }
 
 @get:StringRes
-private val HighlighterInk.label: Int
+private val Tool.label: Int
+    get() = when (this) {
+        Tool.SELECT -> R.string.tool_select
+        Tool.HIGHLIGHTER -> R.string.tool_highlighter
+        Tool.PEN -> R.string.tool_pen
+        Tool.ERASER -> R.string.tool_eraser
+    }
+
+@get:DrawableRes
+private val Tool.icon: Int
+    get() = when (this) {
+        Tool.SELECT -> R.drawable.ic_drag_pan
+        Tool.HIGHLIGHTER -> R.drawable.ic_ink_highlighter
+        Tool.PEN -> R.drawable.ic_ink_pen
+        Tool.ERASER -> R.drawable.ic_ink_eraser
+    }
+
+/** Gallery's connected tools, but all by their icons alone: with a name there is no room for the fifth one (deviation from SPEC §6.12.2). A tap on the one in hand puts it down, and then the finger selects. */
+@Composable
+private fun Tools(inHand: Tool, enabled: Boolean, onChoose: (Tool) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        for (tool in Tool.entries) {
+            val name = stringResource(tool.label)
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(name) } },
+                state = rememberTooltipState(),
+            ) {
+                ToggleButton(
+                    checked = tool == inHand,
+                    onCheckedChange = { onChoose(if (it) tool else Tool.SELECT) },
+                    enabled = enabled,
+                    shapes = when (tool) {
+                        Tool.entries.first() -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        Tool.entries.last() -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    },
+                    // One container level above the panel, as Gallery's tools: M3's own is that very color
+                    colors = ToggleButtonDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(width = 56.dp, height = 48.dp).semantics { contentDescription = name },
+                ) {
+                    Icon(painterResource(tool.icon), contentDescription = null, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@get:StringRes
+private val PenWidth.label: Int
+    get() = when (this) {
+        PenWidth.THIN -> R.string.content_description_size_small
+        PenWidth.MEDIUM -> R.string.content_description_size_medium
+        PenWidth.THICK -> R.string.content_description_size_large
+    }
+
+/** The widths of the pen as dots, as Gallery has them. */
+@Composable
+private fun Widths(width: PenWidth, enabled: Boolean, onChoose: (PenWidth) -> Unit) {
+    Row(Modifier.selectableGroup()) {
+        for (one in PenWidth.entries) {
+            val isChosen = one == width
+            val name = stringResource(one.label)
+            Box(Modifier.size(width = 40.dp, height = 48.dp).selectable(isChosen, enabled = enabled, role = Role.RadioButton) { onChoose(one) }.semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+                if (isChosen) Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape))
+                Box(Modifier.size((6 + one.ordinal * 5).dp).background(if (isChosen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
+            }
+        }
+    }
+}
+
+@get:StringRes
+private val Ink.label: Int
     get() = when (this) {
         HighlighterInk.YELLOW -> R.string.color_yellow
-        HighlighterInk.GREEN -> R.string.color_green
-        HighlighterInk.BLUE -> R.string.color_blue
+        HighlighterInk.GREEN, PenInk.GREEN -> R.string.color_green
+        HighlighterInk.BLUE, PenInk.BLUE -> R.string.color_blue
         HighlighterInk.PINK -> R.string.color_pink
+        PenInk.BLACK -> R.string.color_black
+        PenInk.RED -> R.string.color_red
     }
 
 /** The inks as Gallery has them: the chosen one with a ring. [color]: the one of now, which may be another program's. */
 @Composable
-private fun Inks(color: Int, enabled: Boolean, onChoose: (HighlighterInk) -> Unit) {
+private fun Inks(inks: List<Ink>, color: Int, enabled: Boolean, onChoose: (Ink) -> Unit) {
     Row(Modifier.selectableGroup()) {
-        for (ink in HighlighterInk.entries) {
+        for (ink in inks) {
             val isChosen = ink.color == color
             val name = stringResource(ink.label)
-            Box(Modifier.size(width = 52.dp, height = 48.dp).selectable(isChosen, enabled = enabled, role = Role.RadioButton) { onChoose(ink) }.semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp).selectable(isChosen, enabled = enabled, role = Role.RadioButton) { onChoose(ink) }.semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
                 if (isChosen) Box(Modifier.size(40.dp).border(2.dp, MaterialTheme.colorScheme.primary, CircleShape))
                 // Part of the document, as the paper is: the same in every theme (SPEC §6.12.3)
                 Box(Modifier.size(32.dp).background(Color(OPAQUE or ink.color), CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))

@@ -34,13 +34,18 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -62,6 +67,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -70,10 +76,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import sh.hnet.reader.annotations.HighlightKey
+import sh.hnet.reader.annotations.Annotation
+import sh.hnet.reader.annotations.AnnotationKey
+import sh.hnet.reader.annotations.Drawing
+import sh.hnet.reader.annotations.ForeignMark
+import sh.hnet.reader.annotations.Highlight
 import sh.hnet.reader.document.PageMatches
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.pages.Frame
+import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.Leaf
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
@@ -84,6 +95,7 @@ import sh.hnet.reader.pages.Piece
 import sh.hnet.reader.pages.RenderPlan
 import sh.hnet.reader.pages.Taps
 import sh.hnet.reader.pages.Viewport
+import sh.hnet.reader.pages.follow
 import sh.hnet.reader.text.Box as TextBox
 import sh.hnet.reader.text.Found
 
@@ -115,17 +127,17 @@ private const val COLUMN_TANGENT = 0.577f
  * @param bar The room kept above the first page and under the top bar; the page goes up and down with it
  * @param bottomRoom The one under the last page: the same whether the bars show or not
  * @param keyboard What the keyboard of the search covers, with the toolbar over it, in pixels; read while laying out
- * @param onTap A single tap on the page, [onLink] one on a link, [onHighlight] one on a highlight that can be changed; null where none can
+ * @param onTap A single tap on the page, [onLink] one on a link, [onAnnotation] one on an annotation that can be changed; null where none can
  * @param onPicture A long press on a page that is only a picture, where there is no text to select
  */
 @Composable
-fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, keyboard: Density.() -> Int, onTap: () -> Unit, onLink: (PageLink) -> Unit, onHighlight: ((HighlightKey) -> Unit)?, onPicture: () -> Unit, modifier: Modifier = Modifier) {
+fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, room: StripRoom, bar: BarRoom, bottomRoom: Dp, keyboard: Density.() -> Int, onTap: () -> Unit, onLink: (PageLink) -> Unit, onAnnotation: ((AnnotationKey) -> Unit)?, onPicture: () -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     val overscroll = rememberOverscrollEffect()
     val zoomSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val tapped by rememberUpdatedState(onTap)
     val followed by rememberUpdatedState(onLink)
-    val touched by rememberUpdatedState(onHighlight)
+    val touched by rememberUpdatedState(onAnnotation)
     val pressedPicture by rememberUpdatedState(onPicture)
     val haptic = LocalHapticFeedback.current
     val selection = state.selection
@@ -133,6 +145,7 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
     val selected by remember(selection) { derivedStateOf { selection.current?.boxes() } }
     val search = state.search
     val annotations = state.annotations
+    val inkPaths = remember(state) { InkPaths() }
     val papers = remember(state, colors) { Papers(state, colors) }
     val handles = MaterialTheme.colorScheme.run { listOf(primary, inversePrimary) }
     // Print at the width is small; read closely it needs only what the system's own text fields have
@@ -180,7 +193,7 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
             .overscroll(overscroll)
             .magnifier(sourceCenter = { selection.lens() }, zoom = lens)
             .pointerInput(state, overscroll, zoomSpec, side) {
-                readingGestures(state, overscroll, zoomSpec, haptic, onTap = { tapped() }, onLink = { followed(it) }, onHighlight = { touched }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
+                readingGestures(state, overscroll, zoomSpec, haptic, onTap = { tapped() }, onLink = { followed(it) }, onAnnotation = { touched }, onPicture = { pressedPicture() }, onDoubleTap = { state.toggleZoom(it, max(COLUMN_SIDE, side).toPx(), zoomSpec) })
             },
     ) {
         // Read here, so that a new picture and a step of the crossfade draw again without composing
@@ -188,14 +201,16 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
         tick
         val view = state.viewport ?: return@Canvas
         drawPages(state, colors, view, System.nanoTime())
+        inkPaths.nextFrame()
         for (page in view.visiblePages()) {
             if (page in state.failures || !view.layout.isChecked(page)) continue
-            val highlights = annotations.drawnOn(page)
-            if (highlights.isNotEmpty()) within(view, page) { for (one in highlights) drawHighlight(one.lines, one.color, view.rect(page), colors, state.look(page)) }
+            val drawn = annotations.drawnOn(page)
+            if (drawn.isNotEmpty()) within(view, page) { for (one in drawn) drawAnnotation(one, view.rect(page), colors, state.look(page), annotations.pointOn(page), inkPaths) }
         }
         annotations.chosen?.takeUnless { view.isAside(it.key.page) }?.let { chosen ->
             val page = chosen.key.page
-            within(view.slot(page)) { drawChosen(chosen.lines, view.rect(page), clearestOn(state.paperOf(page, chosen.lines.first(), colors), handles)) }
+            val area = annotations.areaOf(chosen)
+            within(view.slot(page)) { drawChosen(area, view.rect(page), clearestOn(state.paperOf(page, (chosen as? Highlight)?.lines?.first() ?: area, colors), handles)) }
         }
         for (page in view.visiblePages()) search.on(page)?.let { found -> within(view, page) { drawFound(found, search.currentOn(page), view.rect(page), papers.of(page, found.size), marks, handles) } }
         state.pressed?.takeUnless { (page, _) -> view.isAside(page) }?.let { (page, link) -> within(view, page) { drawMark(link, view.rect(page), markOn(state.paperOf(page, link.boxes.first(), colors), marks)) } }
@@ -238,6 +253,70 @@ private fun DrawScope.drawPages(state: DocumentState, colors: PageColors, view: 
     }
 }
 
+/** Lines drawn by hand as they are on a page of a certain size: they are drawn with every frame, and stay the same while the page is only scrolled. Kept from one frame to the next, no longer: a line being drawn or moved is another one in each. */
+private class InkPaths {
+    /** [area]: the room it takes on the page, without its width. */
+    class Shape(val path: Path, val area: Rect, val width: Int, val height: Int)
+
+    // By the line itself, not by what is in it: that would take as long as drawing it
+    private var before = IdentityHashMap<List<InkPoint>, Shape>()
+    private var now = IdentityHashMap<List<InkPoint>, Shape>()
+
+    fun nextFrame() {
+        val old = before
+        before = now
+        now = old.apply { clear() }
+    }
+
+    fun of(line: List<InkPoint>, isStraight: Boolean, page: PageRect): Shape =
+        now.getOrPut(line) { before[line]?.takeIf { it.width == page.width && it.height == page.height } ?: shape(line, isStraight, page) }
+
+    private fun shape(line: List<InkPoint>, isStraight: Boolean, page: PageRect): Shape {
+        val path = Path()
+        fun x(point: InkPoint) = (point.x * page.width).toFloat()
+        fun y(point: InkPoint) = (point.y * page.height).toFloat()
+        line.follow(isStraight, begin = { path.moveTo(x(it), y(it)) }, bend = { by, to -> path.quadraticTo(x(by), y(by), x(to), y(to)) }, straight = { path.lineTo(x(it), y(it)) })
+        return Shape(path, if (line.size == 1) Rect(Offset(x(line[0]), y(line[0])), 0f) else path.getBounds(), page.width, page.height)
+    }
+}
+
+/** What the system's picture of the page doesn't have. [point]: how many pixels a point of the page takes. */
+private fun DrawScope.drawAnnotation(one: Annotation, page: PageRect, colors: PageColors, look: PageLook?, point: Double, paths: InkPaths) = when (one) {
+    is Highlight -> drawHighlight(one.lines, one.color, page, colors, look)
+    is Drawing -> drawDrawing(one, page, colors, look, point, paths)
+    is ForeignMark -> drawTextLines(one, page, colors, look, point)
+}
+
+/** Lines drawn by hand, as they are or will be in the file. */
+private fun DrawScope.drawDrawing(drawing: Drawing, page: PageRect, colors: PageColors, look: PageLook?, point: Double, paths: InkPaths) {
+    val place = drawing.lines.first().first()
+    val color = colors.shown(OPAQUE or drawing.color, look, place.x.coerceIn(0.0, 1.0), place.y.coerceIn(0.0, 1.0))
+    val width = max((drawing.width * point).toFloat(), 1f)
+    val stroke = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val left = page.left.toFloat()
+    val top = page.top.toFloat()
+    val screen = size.toRect().translate(-left, -top)
+    val shapes = drawing.lines.map { paths.of(it, drawing.isStraight, page) to it }.filter { (shape, _) -> shape.area.inflate(width).overlaps(screen) }
+    if (shapes.isEmpty()) return
+    translate(left, top) {
+        // All at once: where the lines of a pale drawing cross they are no darker
+        val isPale = drawing.opacity < 1
+        val canvas = drawContext.canvas
+        if (isPale) canvas.saveLayer(shapes.map { it.first.area }.reduce { one, other -> Rect(min(one.left, other.left), min(one.top, other.top), max(one.right, other.right), max(one.bottom, other.bottom)) }.inflate(width).intersect(screen), Paint().apply { alpha = drawing.opacity.toFloat() })
+        for ((shape, line) in shapes) if (line.size == 1) drawCircle(color, width / 2, shape.area.center) else drawPath(shape.path, color, style = stroke)
+        if (isPale) canvas.restore()
+    }
+}
+
+/** The lines under a text or through it that another program has made; the system leaves them out. */
+private fun DrawScope.drawTextLines(mark: ForeignMark, page: PageRect, colors: PageColors, look: PageLook?, point: Double) {
+    fun on(place: InkPoint) = Offset((page.left + place.x * page.width).toFloat(), (page.top + place.y * page.height).toFloat())
+    for (line in mark.lines) {
+        val color = colors.shown(OPAQUE or mark.color, look, line.from.x.coerceIn(0.0, 1.0), line.from.y.coerceIn(0.0, 1.0))
+        drawLine(color, on(line.from), on(line.to), max((line.width * point).toFloat(), 1f), alpha = mark.opacity.toFloat())
+    }
+}
+
 /** A highlight as it will be in the file: a rounded box for each line, all in one shape, under the print. On dark pages the paper takes the color turned over as the page is, and the light print stays over it. */
 private fun DrawScope.drawHighlight(lines: List<PageBox>, color: Int, page: PageRect, colors: PageColors, look: PageLook?) {
     val shape = Path()
@@ -251,10 +330,10 @@ private fun DrawScope.drawHighlight(lines: List<PageBox>, color: Int, page: Page
     drawPath(shape, colors.shown(OPAQUE or color, look, (first.left + first.right) / 2, (first.top + first.bottom) / 2), blendMode = if (isTurned) BlendMode.Lighten else BlendMode.Multiply)
 }
 
-/** Around the highlight that is being changed (SPEC §6.12.4). */
-private fun DrawScope.drawChosen(lines: List<PageBox>, page: PageRect, color: Color) {
+/** Around the annotation that is being changed (SPEC §6.12.4). */
+private fun DrawScope.drawChosen(whole: PageBox, page: PageRect, color: Color) {
     val line = CHOSEN_LINE.toPx()
-    val area = lines.map { it.on(page) }.reduce { one, other -> Rect(min(one.left, other.left), min(one.top, other.top), max(one.right, other.right), max(one.bottom, other.bottom)) }.inflate(CHOSEN_ROOM.toPx() + line / 2)
+    val area = whole.on(page).inflate(CHOSEN_ROOM.toPx() + line / 2)
     drawRoundRect(color, area.topLeft, area.size, CornerRadius(CHOSEN_ROOM.toPx()), Stroke(line))
 }
 
@@ -375,9 +454,9 @@ private enum class Lock {
 }
 
 /**
- * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, turning the pages of the one-page view, a pinch that also moves, a tap, a double tap, a tap on a link or a highlight, which waits for no second one, a long press that selects text, the handles of the selected text, and the highlighter (SPEC §6.12.2).
+ * All of the reading screen's gestures (LOGIKA §2.3, §3), in one place because they share one finger: scrolling with its fling, turning the pages of the one-page view, a pinch that also moves, a tap, a double tap, a tap on a link or an annotation, which waits for no second one, a long press that selects text, the handles of the selected text, and the tools of the annotations (SPEC §6.12.2).
  */
-private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, turnSpec: AnimationSpec<Float>, haptic: HapticFeedback, onTap: () -> Unit, onLink: (PageLink) -> Unit, onHighlight: () -> ((HighlightKey) -> Unit)?, onPicture: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
+private suspend fun PointerInputScope.readingGestures(state: DocumentState, overscroll: OverscrollEffect?, turnSpec: AnimationSpec<Float>, haptic: HapticFeedback, onTap: () -> Unit, onLink: (PageLink) -> Unit, onAnnotation: () -> ((AnnotationKey) -> Unit)?, onPicture: () -> Unit, onDoubleTap: suspend (Offset) -> Unit) = coroutineScope {
     val selection = state.selection
     val annotations = state.annotations
     val decay = splineBasedDecay<Offset>(this@readingGestures)
@@ -437,14 +516,19 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val stopped = grabbed || repeated || state.flinging || state.zooming
         val second = taps.pressed(down.uptimeMillis, down.position.x, down.position.y)
         if (second) waiting?.cancel()
-        // Highlights lie over links, and while annotations are made nothing is followed or selected
-        val highlight = if (stopped || second || ends || onHighlight() == null) null else annotations.at(down.position, HIGHLIGHT_ROOM.toPx())
-        val link = if (stopped || second || ends || annotations.isOpen || highlight != null) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
         // Until a second finger comes: with two the page is moved
-        var marks = !repeated && annotations.takes(down.type == PointerType.Stylus || down.type == PointerType.Eraser)
+        var hand = if (repeated) null else annotations.take(down.position, down.type, (CHOSEN_ROOM + CHOSEN_LINE).toPx(), HANDLE_TOUCH.toPx())
+        // The pen and the eraser work with a tap too
+        val works = hand == Hand.DRAW || hand == Hand.ERASE
+        // Annotations lie over links, and while they are made nothing is followed. They are selected while reading, or with the tool for that
+        val selects = !annotations.isOpen || annotations.tool == Tool.SELECT
+        val annotation = if (stopped || second || ends || !selects || onAnnotation() == null) null else annotations.at(down.position, ANNOTATION_ROOM.toPx())
+        val link = if (stopped || second || ends || annotations.isOpen || annotation != null) null else state.linkAt(down.position, LEAST_TOUCH.toPx())
+        // A stylus comes alone, and is meant from its first touch
+        val slop = if (works && down.type != PointerType.Touch) 0f else viewConfiguration.touchSlop
         var stroking = false
         var isEnded = false
-        if (marks) annotations.prepare(down.position)
+        if (hand == Hand.MARK) annotations.prepare(down.position)
         // Not at once: a drag may begin here
         val marking = link?.let {
             launch {
@@ -514,10 +598,10 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                 if (pressed.size > 1) {
                     if (stroking) {
                         // Both were meant for the page when they came down together
-                        if (event.changes.first().uptimeMillis - down.uptimeMillis <= PAIR_MILLIS) annotations.cancel() else annotations.finish()
+                        if (event.changes.first().uptimeMillis - down.uptimeMillis <= PAIR_MILLIS) annotations.cancel() else annotations.finish(event.changes.first().uptimeMillis)
                         stroking = false
                     }
-                    marks = false
+                    hand = null
                     // What is selected stays
                     if (selecting) {
                         selecting = false
@@ -547,14 +631,15 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
                     change.consume()
                     continue
                 }
-                if (marks) {
-                    if (!stroking && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                val working = hand
+                if (working != null) {
+                    if (!stroking && (change.position - down.position).getDistance() > slop) {
                         stroking = true
                         // From where the finger came down, not from where it was found to move
-                        annotations.begin(down.position)
+                        annotations.begin(working, down.position, down.uptimeMillis, ERASER_REACH.toPx())
                     }
                     if (stroking) {
-                        annotations.moveTo(change.position)
+                        annotations.moveTo(change.position, change.historical.map { it.position })
                         change.consume()
                     }
                     continue
@@ -598,7 +683,15 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
         val taken = up !== down && up.isConsumed
         when {
             stroking -> {
-                if (!taken) annotations.finish()
+                if (!taken) annotations.finish(up.uptimeMillis)
+                if (taps.interrupted()) single()
+            }
+            // Still with one finger: a dot, or what lies under it goes. One that only stopped the page does nothing else
+            works && hand != null -> {
+                if (!taken && !stopped) {
+                    annotations.begin(hand, down.position, down.uptimeMillis, ERASER_REACH.toPx())
+                    annotations.finish(up.uptimeMillis)
+                }
                 if (taps.interrupted()) single()
             }
             selecting -> if (taps.interrupted()) single()
@@ -625,9 +718,9 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
             }
             taken || up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis -> if (taps.interrupted()) single()
             ends -> if (!stopped) selection.clear()
-            highlight != null -> {
+            annotation != null -> {
                 taps.followed(up.uptimeMillis, up.position.x, up.position.y)
-                onHighlight()?.invoke(highlight)
+                onAnnotation()?.invoke(annotation)
             }
             else -> when (taps.lifted(up.uptimeMillis, up.position.x, up.position.y, stopped)) {
                 Taps.Tap.NONE -> Unit
@@ -649,10 +742,13 @@ private suspend fun PointerInputScope.readingGestures(state: DocumentState, over
 /** The least a link takes of the screen for a finger, both ways: a footnote's link is a single digit (SPEC §6.8.2). */
 private val LEAST_TOUCH = 32.dp
 
-/** Beside a highlight a finger still means it. */
-private val HIGHLIGHT_ROOM = 4.dp
+/** Beside an annotation a finger still means it. */
+private val ANNOTATION_ROOM = 8.dp
 
-/** The frame around a highlight that is being changed, and the room between them. */
+/** So far around the finger the eraser takes lines, as Gallery's. */
+private val ERASER_REACH = 16.dp
+
+/** The frame around an annotation that is being changed, and the room between them. */
 private val CHOSEN_LINE = 2.dp
 private val CHOSEN_ROOM = 6.dp
 

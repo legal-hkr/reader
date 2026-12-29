@@ -13,7 +13,7 @@ class MarkingTest {
 
     private fun Edits.mark(color: Int, vararg lines: PageBox) = marking(0, lines.toList(), color, highlights)
 
-    private fun inFile(place: Int, color: Int, hasNote: Boolean, vararg lines: PageBox) = Highlight(HighlightKey(0, place), lines.toList(), color, hasNote)
+    private fun inFile(place: Int, color: Int, hasNote: Boolean, vararg lines: PageBox) = Highlight(AnnotationKey(0, place), lines.toList(), color, hasNote)
 
     @Test
     fun theSameColorMakesItLonger() {

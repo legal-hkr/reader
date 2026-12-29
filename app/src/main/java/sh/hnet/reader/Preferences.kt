@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import sh.hnet.reader.annotations.HighlighterInk
+import sh.hnet.reader.annotations.PenInk
+import sh.hnet.reader.annotations.PenWidth
 import sh.hnet.reader.backup.BackupSettings
 
 // A damaged file starts over with the defaults instead of crashing every start (as Dialer)
@@ -54,6 +56,10 @@ class Preferences(private val context: Context) {
     /** The highlighter's ink used last (SPEC §6.12.3). */
     val highlighter: Flow<HighlighterInk> = stored.map { HighlighterInk.named(it[HIGHLIGHTER]) }.distinctUntilChanged()
 
+    /** The same of the pen, with how thick it draws. */
+    val pen: Flow<PenInk> = stored.map { PenInk.named(it[PEN]) }.distinctUntilChanged()
+    val penWidth: Flow<PenWidth> = stored.map { PenWidth.named(it[PEN_WIDTH]) }.distinctUntilChanged()
+
     private fun flag(key: Key<Boolean>, missing: Boolean = true): Flow<Boolean> = stored.map { it[key] ?: missing }.distinctUntilChanged()
 
     /** Throws when the settings can't be read: a history that may have been turned off isn't written then. */
@@ -77,6 +83,14 @@ class Preferences(private val context: Context) {
         context.settings.edit { it[HIGHLIGHTER] = ink.id }
     }
 
+    suspend fun setPen(ink: PenInk) {
+        context.settings.edit { it[PEN] = ink.id }
+    }
+
+    suspend fun setPenWidth(width: PenWidth) {
+        context.settings.edit { it[PEN_WIDTH] = width.id }
+    }
+
     private suspend fun set(key: Key<Boolean>, on: Boolean) {
         context.settings.edit { it[key] = on }
     }
@@ -85,7 +99,7 @@ class Preferences(private val context: Context) {
     suspend fun restoreDefaults() = context.settings.edit { it.clear() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, pen = PenInk.named(it[PEN]).id, penWidth = PenWidth.named(it[PEN_WIDTH]).id, history = it[HISTORY] ?: true) }
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
@@ -99,6 +113,8 @@ class Preferences(private val context: Context) {
             settings.screenOn?.let { stored[SCREEN_ON] = it }
             settings.screenOnMinutes?.let { stored[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
             settings.highlighter?.let { stored[HIGHLIGHTER] = HighlighterInk.named(it).id }
+            settings.pen?.let { stored[PEN] = PenInk.named(it).id }
+            settings.penWidth?.let { stored[PEN_WIDTH] = PenWidth.named(it).id }
         }
     }
 
@@ -113,6 +129,8 @@ class Preferences(private val context: Context) {
         private val SCREEN_ON = booleanPreferencesKey("screen_on")
         private val SCREEN_ON_TIME = intPreferencesKey("screen_on_minutes")
         private val HIGHLIGHTER = stringPreferencesKey("highlighter")
+        private val PEN = stringPreferencesKey("pen")
+        private val PEN_WIDTH = stringPreferencesKey("pen_width")
 
         private val Stored.minutes: Int get() = (this[SCREEN_ON_TIME] ?: SCREEN_ON_MINUTES).coerceIn(SCREEN_ON_RANGE)
     }

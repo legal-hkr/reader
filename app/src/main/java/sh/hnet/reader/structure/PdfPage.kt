@@ -1,5 +1,6 @@
 package sh.hnet.reader.structure
 
+import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.PageBox
 
 /** A page of the file: its [entry] in the tree, the part of its paper that is seen, and by how many quarters it is turned clockwise. Its own coordinates go up from the bottom, those of the screen down from the top, both across and down from 0 to 1. */
@@ -22,6 +23,22 @@ class PdfPage(val entry: PdfObject, val left: Double, val bottom: Double, val wi
         val (x1, y1) = seen(box[2], box[3])
         return PageBox(minOf(x0!!, x1!!), minOf(y0!!, y1!!), maxOf(x0, x1), maxOf(y0, y1))
     }
+
+    /** A point of the page's own coordinates as it is seen, also one that lies beside the page. */
+    fun point(x: Double, y: Double): InkPoint {
+        val right = (x - left) / width
+        val up = (y - bottom) / height
+        return when (quarters) {
+            0 -> InkPoint(right, 1 - up)
+            1 -> InkPoint(up, right)
+            2 -> InkPoint(1 - right, up)
+            else -> InkPoint(1 - up, 1 - right)
+        }
+    }
+
+    /** Its size as it is seen, in points. */
+    val seenWidth: Double get() = if (quarters % 2 == 0) width else height
+    val seenHeight: Double get() = if (quarters % 2 == 0) height else width
 
     /** Whether any of a box isn't cropped off. */
     fun shows(box: DoubleArray): Boolean = box[0] < left + width && box[2] > left && box[1] < bottom + height && box[3] > bottom

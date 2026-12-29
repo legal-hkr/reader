@@ -3,6 +3,9 @@ package sh.hnet.reader.structure
 import java.io.IOException
 import java.util.zip.InflaterInputStream
 
+/** The highlights on a page. */
+internal fun PdfGuide.highlights(page: Int): List<PageHighlight> = annotations(page).filterIsInstance<PageHighlight>()
+
 /** All there is in a file, also what nothing leads to any more: every object that can be found in it, decrypted and unpacked. */
 internal fun everything(bytes: ByteArray, password: String = "u"): String {
     val key = PdfStructure.read(ByteArraySource(bytes), password)!!.protectedBy

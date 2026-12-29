@@ -2,10 +2,16 @@ package sh.hnet.reader.annotations
 
 import java.util.Locale
 import kotlinx.serialization.Serializable
+import sh.hnet.reader.pages.InkPoint
 import sh.hnet.reader.pages.PageBox
+import sh.hnet.reader.structure.PageMark
 
-/** The inks of the highlighter (SPEC §6.12.3): fixed, as they become part of the document. [color] is 0xRRGGBB. */
-enum class HighlighterInk(val color: Int) {
+/** A color to mark or draw with (SPEC §6.12.3): fixed, as it becomes part of the document. [color] is 0xRRGGBB. */
+sealed interface Ink {
+    val color: Int
+}
+
+enum class HighlighterInk(override val color: Int) : Ink {
     YELLOW(0xFFE04D),
     GREEN(0xA5E88A),
     BLUE(0x94D2FF),
@@ -20,41 +26,92 @@ enum class HighlighterInk(val color: Int) {
     }
 }
 
-/** Which highlight of a [page]: the one at [place] in the file's list, or a new one, by its [number]. */
+enum class PenInk(override val color: Int) : Ink {
+    BLACK(0x000000),
+    RED(0xE53935),
+    BLUE(0x1E88E5),
+    GREEN(0x43A047);
+
+    val id: String get() = name.lowercase(Locale.ROOT)
+
+    companion object {
+        fun named(name: String?): PenInk = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: RED
+    }
+}
+
+/** How thick the pen draws, in points of the page. */
+enum class PenWidth(val points: Double) {
+    THIN(1.0),
+    MEDIUM(2.0),
+    THICK(4.0);
+
+    val id: String get() = name.lowercase(Locale.ROOT)
+
+    companion object {
+        fun named(name: String?): PenWidth = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+/** Which annotation of a [page]: the one at [place] in the file's list, or a new one, by its [number]. */
 @Serializable
-data class HighlightKey(val page: Int, val place: Int? = null, val number: Int = 0)
+data class AnnotationKey(val page: Int, val place: Int? = null, val number: Int = 0)
+
+/** Something on a page that isn't of the page itself. */
+sealed interface Annotation {
+    val key: AnnotationKey
+}
 
 /** A highlight as it is to be: over [lines] of the page as it is seen, in [color] (0xRRGGBB). [hasNote]: somebody has written something about it in another program. */
 @Serializable
-data class Highlight(val key: HighlightKey, val lines: List<PageBox>, val color: Int, val hasNote: Boolean = false)
+data class Highlight(override val key: AnnotationKey, val lines: List<PageBox>, val color: Int, val hasNote: Boolean = false) : Annotation
+
+/** Lines drawn by hand, all in one [color] and [width] (in points of the page). [isStraight]: another program's, not smoothed. */
+@Serializable
+data class Drawing(override val key: AnnotationKey, val lines: List<List<InkPoint>>, val color: Int, val width: Double, val opacity: Double = 1.0, val isStraight: Boolean = false) : Annotation
+
+/** One of another program that can only be shown and removed; it always is in the file. [boxes]: where it lies. [lines]: what is drawn of it, by the app itself. */
+class ForeignMark(override val key: AnnotationKey, val kind: PageMark.Kind, val boxes: List<PageBox>, val lines: List<PageMark.Line> = emptyList(), val color: Int = 0, val opacity: Double = 1.0) : Annotation
 
 /**
  * What has been done to a document's annotations since it was last saved.
  *
  * @param highlights The new ones, and those of the file that look different now
- * @param removed Those of the file that are to go
+ * @param removed Those of the file that are to go, of every kind
+ * @param drawings As [highlights]
  */
 @Serializable
-data class Edits(val highlights: List<Highlight> = emptyList(), val removed: Set<HighlightKey> = emptySet()) {
-    val isEmpty: Boolean get() = highlights.isEmpty() && removed.isEmpty()
+data class Edits(val highlights: List<Highlight> = emptyList(), val removed: Set<AnnotationKey> = emptySet(), val drawings: List<Drawing> = emptyList()) {
+    val isEmpty: Boolean get() = highlights.isEmpty() && removed.isEmpty() && drawings.isEmpty()
 
-    val pages: Set<Int> get() = (highlights.map { it.key } + removed).mapTo(HashSet()) { it.page }
+    /** All that are new or look different, the topmost last. */
+    val changed: List<Annotation> get() = highlights + drawings
 
-    /** The highlights of the file that don't look as they do there. */
-    val touched: Set<HighlightKey> get() = highlights.mapNotNullTo(HashSet(removed)) { highlight -> highlight.key.takeIf { it.place != null } }
+    val pages: Set<Int> get() = (changed.map { it.key } + removed).mapTo(HashSet()) { it.page }
 
-    /** With one more over [lines] of a [page]. */
-    fun adding(page: Int, lines: List<PageBox>, color: Int): Edits =
-        copy(highlights = highlights + Highlight(HighlightKey(page, number = (highlights.maxOfOrNull { it.key.number } ?: 0) + 1), lines, color))
+    /** Those of the file that don't look as they do there. */
+    val touched: Set<AnnotationKey> get() = changed.mapNotNullTo(HashSet(removed)) { one -> one.key.takeIf { it.place != null } }
 
-    /** With [highlight] in place of the one it was. */
-    fun changing(highlight: Highlight): Edits =
-        if (highlights.any { it.key == highlight.key }) copy(highlights = highlights.map { if (it.key == highlight.key) highlight else it }) else copy(highlights = highlights + highlight)
+    fun newKey(page: Int) = AnnotationKey(page, number = (changed.maxOfOrNull { it.key.number } ?: 0) + 1)
 
-    fun removing(key: HighlightKey): Edits = Edits(highlights.filter { it.key != key }, if (key.place != null) removed + key else removed)
+    /** With one more highlight over [lines] of a [page]. */
+    fun adding(page: Int, lines: List<PageBox>, color: Int): Edits = copy(highlights = highlights + Highlight(newKey(page), lines, color))
+
+    /** With [annotation] in place of the one it was, or as a new one. */
+    fun changing(annotation: Annotation): Edits = when (annotation) {
+        is Highlight -> copy(highlights = highlights.with(annotation))
+        is Drawing -> copy(drawings = drawings.with(annotation))
+        is ForeignMark -> this
+    }
+
+    private fun <T : Annotation> List<T>.with(one: T): List<T> = if (any { it.key == one.key }) map { if (it.key == one.key) one else it } else this + one
+
+    fun removing(key: AnnotationKey): Edits = Edits(highlights.filter { it.key != key }, if (key.place != null) removed + key else removed, drawings.filter { it.key != key })
+
+    /** With nothing left of what this app has added: [own] are those of the file it has put there. Those of other programs are again as the file has them, but what was removed stays so. */
+    fun clearing(own: Set<AnnotationKey>): Edits = Edits(removed = removed + own)
 
     /** As if nothing had been done to these. */
-    fun without(keys: Set<HighlightKey>): Edits = Edits(highlights.filter { it.key !in keys }, removed - keys)
+    fun without(keys: Set<AnnotationKey>): Edits = Edits(highlights.filter { it.key !in keys }, removed - keys, drawings.filter { it.key !in keys })
 }
 
 /** What was done step by step, for Undo and Redo. */

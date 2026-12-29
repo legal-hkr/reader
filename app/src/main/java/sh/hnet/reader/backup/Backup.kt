@@ -37,6 +37,8 @@ data class BackupSettings(
     val screenOn: Boolean? = null,
     val screenOnMinutes: Int? = null,
     val highlighter: String? = null,
+    val pen: String? = null,
+    val penWidth: String? = null,
     val history: Boolean? = null,
 )
 

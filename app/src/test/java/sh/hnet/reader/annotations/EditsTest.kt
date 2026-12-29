@@ -9,7 +9,7 @@ import sh.hnet.reader.pages.PageBox
 
 class EditsTest {
     private val lines = listOf(PageBox(0.1, 0.2, 0.3, 0.22))
-    private val old = HighlightKey(3, place = 2)
+    private val old = AnnotationKey(3, place = 2)
 
     @Test
     fun aNewOneThatIsRemovedLeavesNothing() {
@@ -29,12 +29,12 @@ class EditsTest {
         assertEquals(setOf(old), gone.touched)
         assertTrue(gone.highlights.isEmpty())
         assertEquals(setOf(3), gone.pages)
-        assertEquals(emptySet<HighlightKey>(), Edits().adding(1, lines, 1).touched)
+        assertEquals(emptySet<AnnotationKey>(), Edits().adding(1, lines, 1).touched)
     }
 
     @Test
     fun comesBackFromText() {
-        val edits = Edits().adding(1, lines, 0xFFE04D).changing(Highlight(old, lines, 5)).removing(HighlightKey(4, place = 0))
+        val edits = Edits().adding(1, lines, 0xFFE04D).changing(Highlight(old, lines, 5)).removing(AnnotationKey(4, place = 0))
         assertEquals(edits, Json.decodeFromString(Edits.serializer(), Json.encodeToString(Edits.serializer(), edits)))
     }
 
@@ -66,9 +66,9 @@ class EditsTest {
     @Test
     fun oneThatCantBeChangedLeavesTheOthers() {
         val lines = listOf(PageBox(0.1, 0.1, 0.5, 0.2))
-        val key = HighlightKey(0, 2)
-        val edits = Edits().adding(0, lines, 1).changing(Highlight(key, lines, 5)).removing(HighlightKey(1, 0))
-        assertEquals(Edits().adding(0, lines, 1).removing(HighlightKey(1, 0)), edits.without(setOf(key)))
+        val key = AnnotationKey(0, 2)
+        val edits = Edits().adding(0, lines, 1).changing(Highlight(key, lines, 5)).removing(AnnotationKey(1, 0))
+        assertEquals(Edits().adding(0, lines, 1).removing(AnnotationKey(1, 0)), edits.without(setOf(key)))
     }
 
     @Test

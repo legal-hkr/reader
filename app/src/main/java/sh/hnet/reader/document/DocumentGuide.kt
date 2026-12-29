@@ -1,14 +1,18 @@
 package sh.hnet.reader.document
 
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sh.hnet.reader.annotations.AnnotationKey
+import sh.hnet.reader.annotations.ownAnnotations
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
+import sh.hnet.reader.structure.AnnotatedPage
 import sh.hnet.reader.structure.DocumentInfo
-import sh.hnet.reader.structure.PageHighlight
+import sh.hnet.reader.structure.PdfFormatException
 import sh.hnet.reader.structure.PdfGuide
 import sh.hnet.reader.structure.PdfStructure
 
@@ -34,8 +38,19 @@ class DocumentGuide(private val file: DocumentFile, password: String?, private v
 
     suspend fun pictures(page: Int): List<PageBox> = withContext(reading) { guide?.pictures(page).orEmpty() }
 
-    /** The highlights of a page, also those of other programs. */
-    suspend fun highlights(page: Int): List<PageHighlight> = withContext(reading) { guide?.highlights(page).orEmpty() }
+    /** A page with its annotations, also those of other programs; null when the file can't be made out. */
+    suspend fun annotated(page: Int): AnnotatedPage? = withContext(reading) { guide?.annotated(page) }
+
+    /** The annotations this app has put into the file. */
+    suspend fun ownAnnotations(): Set<AnnotationKey> = withContext(reading) {
+        try {
+            structure?.let(::ownAnnotations).orEmpty()
+        } catch (_: IOException) {
+            emptySet()
+        } catch (_: PdfFormatException) {
+            emptySet()
+        }
+    }
 
     /** Whether annotations can be written into the file: not into one whose tables don't say where everything is, nor into one protected in a way the app doesn't know. */
     suspend fun canBeWritten(): Boolean = withContext(reading) { structure?.isSound == true }

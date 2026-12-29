@@ -43,6 +43,9 @@ import kotlinx.coroutines.withContext
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.annotations.HighlighterInk
+import sh.hnet.reader.annotations.Ink
+import sh.hnet.reader.annotations.PenInk
+import sh.hnet.reader.annotations.PenWidth
 import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.DocumentFile
@@ -565,6 +568,8 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         annotating?.cancel()
         annotating = viewModelScope.launch {
             annotations.ink = app.preferences.highlighter.first()
+            annotations.penInk = app.preferences.pen.first()
+            annotations.penWidth = app.preferences.penWidth.first()
             fingerprint?.let { app.annotations.draft(it) }?.takeIf { showsAnnotations }?.let { draft ->
                 annotations.open(draft.toCopy || unfinished != null || !app.annotations.isWritable(uri), draft.edits)
             }
@@ -572,18 +577,21 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
             launch {
                 snapshotFlow { Draft(annotations.edits, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.keep(it, draft) } }
             }
-            snapshotFlow { annotations.toHide }.filter { it.isNotEmpty() }.collect { renewing.withLock { hide(document) } }
+            snapshotFlow { annotations.toHide to annotations.hidden }.filter { (wanted, now) -> wanted != now }.collect { renewing.withLock { hide(document) } }
         }
     }
 
     private suspend fun hide(document: DocumentState) {
         val annotations = document.annotations
-        val new = annotations.toHide.ifEmpty { return }
+        val all = annotations.toHide
+        val before = annotations.hidden
+        if (all == before) return
         val file = file ?: return
-        val all = annotations.hidden + new
+        val pages = (all - before + (before - all)).mapTo(HashSet()) { it.page }
         try {
+            if (all.isEmpty()) return document.renew(pages, null, { openPdf(file, password) }) { annotations.hidden = all }
             app.annotations.hiding(file, password, all.groupBy({ it.page }, { it.place ?: 0 }).mapValues { it.value.toSet() }).use { copy ->
-                document.renew(new.mapTo(HashSet()) { it.page }, null, { openPdf(copy, password) }) { annotations.hidden = all }
+                document.renew(pages, null, { openPdf(copy, password) }) { annotations.hidden = all }
             }
         } catch (e: CancellationException) {
             throw e
@@ -639,9 +647,23 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         document.annotations.what()
     }
 
-    fun chooseInk(ink: HighlighterInk) {
-        (state as? ReadingState.Ready)?.document?.annotations?.ink = ink
-        app.appScope.launch { app.preferences.setHighlighter(ink) }
+    fun chooseInk(ink: Ink) {
+        val annotations = (state as? ReadingState.Ready)?.document?.annotations
+        when (ink) {
+            is HighlighterInk -> {
+                annotations?.ink = ink
+                app.appScope.launch { app.preferences.setHighlighter(ink) }
+            }
+            is PenInk -> {
+                annotations?.penInk = ink
+                app.appScope.launch { app.preferences.setPen(ink) }
+            }
+        }
+    }
+
+    fun chooseWidth(width: PenWidth) {
+        (state as? ReadingState.Ready)?.document?.annotations?.penWidth = width
+        app.appScope.launch { app.preferences.setPenWidth(width) }
     }
 
     /** Back to reading; what hasn't been saved is gone. */
@@ -661,7 +683,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    // They are drawn over the pages, where they look the same
+                    // They are drawn over the pages, where they look the same; only a stamp the app can't draw is missing until the document is opened again
                 }
             }
         }

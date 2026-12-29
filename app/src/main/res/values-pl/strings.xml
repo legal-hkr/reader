@@ -250,4 +250,15 @@
     <string name="desc_discard_annotations">Adnotacje nie zostały zapisane.</string>
     <string name="button_keep_editing">Edytuj dalej</string>
     <string name="button_discard">Odrzuć</string>
+
+    <!-- Annotations (stage 6b) -->
+    <string name="tool_select">Zaznaczanie</string>
+    <string name="tool_pen">Pióro</string>
+    <string name="tool_eraser">Gumka</string>
+    <string name="content_description_size_small">Cienki</string>
+    <string name="content_description_size_medium">Średni</string>
+    <string name="content_description_size_large">Gruby</string>
+    <string name="color_black">Czarny</string>
+    <string name="color_red">Czerwony</string>
+    <string name="button_delete_all_annotations">Usuń wszystkie adnotacje</string>
 </resources>

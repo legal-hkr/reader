@@ -3,14 +3,20 @@ package sh.hnet.reader.annotations
 import java.io.OutputStream
 import sh.hnet.reader.structure.BeginningSource
 import sh.hnet.reader.structure.ByteSource
+import sh.hnet.reader.structure.PageAnnotation
+import sh.hnet.reader.structure.PageDrawing
 import sh.hnet.reader.structure.PageHighlight
+import sh.hnet.reader.structure.PageMark
 import sh.hnet.reader.structure.PdfEditor
 import sh.hnet.reader.structure.PdfFormatException
 import sh.hnet.reader.structure.PdfGuide
 import sh.hnet.reader.structure.PdfInput
+import sh.hnet.reader.structure.PdfPage
 import sh.hnet.reader.structure.PdfReference
 import sh.hnet.reader.structure.PdfStructure
+import sh.hnet.reader.structure.drawing
 import sh.hnet.reader.structure.highlight
+import sh.hnet.reader.structure.moved
 
 /**
  * Writes the whole new document into [out]: [file] with [edits] (LOGIKA §5i, A1). This app's own annotations are put at the end anew each time; the rest of the file is written anew only when one of those in it changes. Nothing of what was removed or changed is left in it. Throws when that can't be done, or when what was written isn't what it should be.
@@ -21,19 +27,17 @@ import sh.hnet.reader.structure.highlight
 fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: OutputStream, written: () -> ByteSource): Long {
     val whole = read(file, password)
     val pages = PdfGuide(whole).pages
-    // A page may stand in the document twice, with the same annotations: they are those of the first one
-    val firsts = HashMap<Int, Int>()
-    val first = pages.mapIndexed { page, it -> (it.entry as? PdfReference)?.let { entry -> firsts.getOrPut(entry.number) { page } } ?: page }
-    fun HighlightKey.onFirst() = copy(page = first.getOrElse(page) { throw PdfFormatException("There is no page $page") })
-    val changed = edits.highlights.filter { it.key.place != null }.associateBy { it.key.onFirst() }
+    val first = firsts(pages)
+    fun AnnotationKey.onFirst() = copy(page = first.getOrElse(page) { throw PdfFormatException("There is no page $page") })
+    val changed = edits.changed.filter { it.key.place != null }.associateBy { it.key.onFirst() }
     val removed = edits.removed.mapTo(HashSet()) { it.onFirst() }
-    val new = edits.highlights.filter { it.key.place == null }.map { it.copy(key = it.key.onFirst()) }
+    val new = edits.changed.filter { it.key.place == null }.map { it.at(it.key.onFirst()) }
 
     val own = ownPart(whole, first)
     val base = own?.base ?: whole
     // Of the app's own ones those that stay, as they are to look now
-    val mine = own?.highlights.orEmpty().filter { it.key !in removed }.map { changed[it.key]?.copy(key = it.key) ?: it } + new
-    val isOwn = own?.highlights.orEmpty().mapTo(HashSet()) { it.key }
+    val mine = own?.annotations.orEmpty().filter { it.key !in removed }.map { changed[it.key]?.at(it.key) ?: it } + new
+    val isOwn = own?.annotations.orEmpty().mapTo(HashSet()) { it.key }
     val counted = CountingStream(out)
 
     val leaving = removed.filter { it !in isOwn }
@@ -42,23 +46,36 @@ fun writeAnnotated(file: ByteSource, password: String?, edits: Edits, out: Outpu
         BeginningSource(file, base.fileSize).copyTo(counted)
         base
     } else {
+        val guide = PdfGuide(base)
         PdfEditor(base).rewrite(
             leaving.groupBy({ it.page }, { it.place!! }).mapValues { it.value.toSet() },
             counted,
-            turning.entries.groupBy { it.key.page }.mapValues { (page, own) -> own.associate { (key, highlight) -> key.place!! to highlight(page, pages[page], highlight.lines, highlight.color) } },
+            turning.entries.groupBy { it.key.page }.mapValues { (page, own) ->
+                val before = guide.annotations(page).associateBy { it.place }
+                own.associate { (key, now) -> key.place!! to change(now, before[key.place]?.asWritten(page), page, pages[page]) }
+            },
         )
         if (mine.isEmpty()) null else read(written(), password)
     }
     val keeps = if (from === base) base.fileSize else 0
     if (mine.isNotEmpty() && from != null) {
-        PdfEditor(from).append(mine.map { highlight(it.key.page, pages[it.key.page], it.lines, it.color) }, counted)
+        PdfEditor(from).append(mine.map { written(it, it.key.page, pages[it.key.page]) }, counted)
     }
     check(read(written(), password), counted.count, pages.size, mine.groupBy { it.key.page })
     return keeps
 }
 
+/** Those of a file that this app has put there; none when they can't be told from the rest. */
+fun ownAnnotations(file: PdfStructure): Set<AnnotationKey> = ownPart(file, firsts(PdfGuide(file).pages))?.annotations.orEmpty().mapTo(HashSet()) { it.key }
+
+/** For each page the one its annotations are counted on: a page may stand in the document twice, with the same annotations, and then they are those of the first one. */
+private fun firsts(pages: List<PdfPage>): List<Int> {
+    val firsts = HashMap<Int, Int>()
+    return pages.mapIndexed { page, it -> (it.entry as? PdfReference)?.let { entry -> firsts.getOrPut(entry.number) { page } } ?: page }
+}
+
 /** The annotations this app has put at the end of a file, and the file without them. */
-private class OwnPart(val base: PdfStructure, val highlights: List<Highlight>)
+private class OwnPart(val base: PdfStructure, val annotations: List<Annotation>)
 
 /** Null when there is none, or when something in it isn't known to this version: then it is a part of the file like any other. */
 private fun ownPart(whole: PdfStructure, first: List<Int>): OwnPart? {
@@ -67,30 +84,61 @@ private fun ownPart(whole: PdfStructure, first: List<Int>): OwnPart? {
     val before = PdfGuide(base)
     val now = PdfGuide(whole)
     if (before.pages.size != now.pages.size) return null
-    val highlights = ArrayList<Highlight>()
+    val annotations = ArrayList<Annotation>()
     for (page in now.pages.indices) {
         if (first[page] != page) continue
         val count = before.annotationCount(page)
         val more = now.annotationCount(page) - count
         if (more == 0) continue
-        val found = now.highlights(page).filter { it.place >= count && it.canChange }.mapNotNull { it.asWritten(page) }
+        val found = now.annotations(page).filter { it.place >= count && it.canChange }.mapNotNull { it.asWritten(page) }
         if (found.size != more) return null
-        highlights += found
+        annotations += found
     }
-    return OwnPart(base, highlights)
+    return OwnPart(base, annotations)
 }
 
-private fun PageHighlight.asWritten(page: Int): Highlight? = color?.let { Highlight(HighlightKey(page, place), lines, it) }
+/** One of the kinds this app writes, as it stands in the file; null for any other. */
+private fun PageAnnotation.asWritten(page: Int): Annotation? = when (this) {
+    is PageHighlight -> color?.let { Highlight(AnnotationKey(page, place), lines, it) }
+    is PageDrawing -> Drawing(AnnotationKey(page, place), lines, color, width, opacity, isStraight = isInk)
+    is PageMark -> null
+}
+
+private fun Annotation.at(key: AnnotationKey): Annotation = when (this) {
+    is Highlight -> copy(key = key)
+    is Drawing -> copy(key = key)
+    is ForeignMark -> this
+}
+
+private fun written(annotation: Annotation, page: Int, on: PdfPage): PdfEditor.Added = when (annotation) {
+    is Highlight -> highlight(page, on, annotation.lines, annotation.color)
+    is Drawing -> drawing(page, on, annotation.lines, annotation.color, annotation.width, annotation.opacity, annotation.isStraight)
+    is ForeignMark -> throw PdfFormatException("Only what the app makes can be written")
+}
+
+/** What becomes of one in the file itself, which was [before] there. A drawing that is only moved keeps its look: another program may have drawn it finer than this one can. */
+private fun change(now: Annotation, before: Annotation?, page: Int, on: PdfPage): PdfEditor.Change {
+    val by = if (now is Drawing && before is Drawing) now.movedFrom(before) else null
+    return if (by != null) moved(on, (now as Drawing).lines, by) else written(now, page, on)
+}
 
 private fun read(source: ByteSource, password: String?): PdfStructure = PdfStructure.read(source, password, searches = false)?.takeIf { it.isSound } ?: throw PdfFormatException("The file is damaged")
 
 /** What was written has to be a whole file again, with as many pages and with the app's annotations on them. */
-private fun check(written: PdfStructure, size: Long, pageCount: Int, own: Map<Int, List<Highlight>>) {
+private fun check(written: PdfStructure, size: Long, pageCount: Int, own: Map<Int, List<Annotation>>) {
     val guide = PdfGuide(written)
     if (written.fileSize != size) throw PdfFormatException("Only ${written.fileSize} of $size bytes were written")
     if (guide.pages.size != pageCount) throw PdfFormatException("${guide.pages.size} of $pageCount pages were written")
-    for ((page, highlights) in own) if (guide.highlights(page).takeLast(highlights.size).map { it.color } != highlights.map { it.color }) throw PdfFormatException("The annotations of page $page weren't written")
+    for ((page, annotations) in own) if (guide.annotations(page).takeLast(annotations.size).map { it.asWritten(page)?.sign } != annotations.map { it.sign }) throw PdfFormatException("The annotations of page $page weren't written")
 }
+
+/** What tells one from another without comparing every point. */
+private val Annotation.sign: List<Any>
+    get() = when (this) {
+        is Highlight -> listOf(color)
+        is Drawing -> listOf(color, lines.map { it.size })
+        is ForeignMark -> listOf(kind)
+    }
 
 private fun ByteSource.copyTo(out: OutputStream) {
     val input = PdfInput(this)
