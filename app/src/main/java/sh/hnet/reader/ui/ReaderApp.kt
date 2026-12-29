@@ -22,10 +22,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -67,6 +65,7 @@ import sh.hnet.reader.ui.components.Flights
 import sh.hnet.reader.ui.components.LocalFlights
 import sh.hnet.reader.ui.components.LocalSnackbarLift
 import sh.hnet.reader.ui.components.Messages
+import sh.hnet.reader.ui.components.say
 import sh.hnet.reader.ui.reading.ReadingScreen
 import sh.hnet.reader.ui.reading.ReadingViewModel
 import sh.hnet.reader.ui.reading.distance
@@ -117,6 +116,11 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
     val stack = rememberNavBackStack(if (document == null) Screen.Home else Screen.Document)
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
 
+    // Once: a second tap comes before the page has covered the first one's row
+    fun open(from: Screen, to: Screen) {
+        if (stack.lastOrNull() == from) stack.add(to)
+    }
+
     val turning = remember { Turning() }
     Orientation(turning, stack)
 
@@ -136,7 +140,7 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
         // Not over a document
         if (document != null) return@LaunchedEffect
         val version = WhatsNew.takeUpdateNotice(appContext) ?: return@LaunchedEffect
-        if (snackbars.showSnackbar(updatedTo.format(version), actionLabel = whatsNew, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+        if (snackbars.say(updatedTo.format(version), whatsNew)) {
             while (stack.size > 1) stack.removeAt(stack.lastIndex)
             stack.add(Screen.Settings)
             stack.add(Screen.SettingsAbout)
@@ -188,18 +192,16 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
             predictivePopTransitionSpec = { backward() },
             entryProvider = entryProvider {
                 entry<Screen.Home> {
-                    // Once: a second tap comes before the page has covered the first one's row
-                    val open: (Screen) -> Unit = { if (stack.lastOrNull() == Screen.Home) stack.add(it) }
                     // Never read: it keeps this screen under a page on its way for as long as that takes
                     LocalNavAnimatedContentScope.current.transition.distance(flies = flights.departure != null)
                     CompositionLocalProvider(LocalSnackbarLift provides if (snackbars.currentSnackbarData != null) snackbarHeight else 0.dp, LocalFlights provides flights) {
                         StartScreen(
                             messages,
-                            onOpenSettings = { open(Screen.Settings) },
+                            onOpenSettings = { open(Screen.Home, Screen.Settings) },
                             onOpen = {
                                 // Only where the page has the picture's proportions; else the family's transition
                                 if (stack.lastOrNull() == Screen.Home && window.containerSize.let { size -> size.height > size.width }) flights.depart(it.toString())
-                                open(Screen.Reading(it.toString()))
+                                open(Screen.Home, Screen.Reading(it.toString()))
                             },
                         )
                     }
@@ -215,23 +217,23 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
                         viewModel(factory = ReadingViewModel.factory(app, screen.address.toUri())),
                         onClose = back,
                         onOpenOther = { stack[stack.lastIndex] = Screen.Reading(it.toString()) },
-                        onOpenSettings = { stack.add(Screen.Settings) },
+                        onOpenSettings = { open(screen, Screen.Settings) },
                         flights = flights,
                     )
                 }
                 entry<Screen.Document> {
                     turning.Document()
-                    if (document != null) ReadingScreen(document, onClose, onOpenOther, onOpenSettings = { stack.add(Screen.Settings) })
+                    if (document != null) ReadingScreen(document, onClose, onOpenOther, onOpenSettings = { open(Screen.Document, Screen.Settings) })
                 }
                 entry<Screen.Settings> {
                     SettingsRootScreen(
                         onBack = back,
-                        onOpenReading = { stack.add(Screen.SettingsReading) },
-                        onOpenHistory = { stack.add(Screen.SettingsHistory) },
-                        onOpenLanguage = { stack.add(Screen.SettingsLanguage) },
-                        onOpenBackup = { stack.add(Screen.SettingsBackup) },
-                        onOpenReset = { stack.add(Screen.SettingsReset) },
-                        onOpenAbout = { stack.add(Screen.SettingsAbout) },
+                        onOpenReading = { open(Screen.Settings, Screen.SettingsReading) },
+                        onOpenHistory = { open(Screen.Settings, Screen.SettingsHistory) },
+                        onOpenLanguage = { open(Screen.Settings, Screen.SettingsLanguage) },
+                        onOpenBackup = { open(Screen.Settings, Screen.SettingsBackup) },
+                        onOpenReset = { open(Screen.Settings, Screen.SettingsReset) },
+                        onOpenAbout = { open(Screen.Settings, Screen.SettingsAbout) },
                     )
                 }
                 entry<Screen.SettingsReading> { ReadingSettingsScreen(onBack = back, messages) }
@@ -240,9 +242,9 @@ fun ReaderApp(document: ReadingViewModel? = null, onClose: () -> Unit = {}, onOp
                 entry<Screen.SettingsAbout> {
                     AboutScreen(
                         onBack = back,
-                        onOpenWhatsNew = { stack.add(Screen.SettingsWhatsNew) },
-                        onOpenLicense = { stack.add(Screen.SettingsLicense) },
-                        onOpenLicenses = { stack.add(Screen.SettingsLicenses) },
+                        onOpenWhatsNew = { open(Screen.SettingsAbout, Screen.SettingsWhatsNew) },
+                        onOpenLicense = { open(Screen.SettingsAbout, Screen.SettingsLicense) },
+                        onOpenLicenses = { open(Screen.SettingsAbout, Screen.SettingsLicenses) },
                     )
                 }
                 entry<Screen.SettingsLicenses> { LicensesScreen(onBack = back) }

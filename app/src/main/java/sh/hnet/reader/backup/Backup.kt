@@ -20,7 +20,8 @@ data class BackupFile(
     val appVersionCode: Long,
     /** ISO 8601, UTC. */
     val createdAt: String,
-    val settings: BackupSettings = BackupSettings(),
+    /** Absent: the settings here stay as they are. */
+    val settings: BackupSettings? = null,
 ) {
     companion object {
         const val FORMAT = "sh.hnet.reader.backup"

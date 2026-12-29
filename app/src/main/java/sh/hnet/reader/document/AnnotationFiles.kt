@@ -6,11 +6,13 @@ import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import androidx.core.net.toUri
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -30,10 +32,6 @@ class OriginalUnchangedException(cause: Exception) : IOException(cause)
 /** The original was written only in part: the new document stays with the app until it is saved somewhere. */
 class OriginalIncompleteException(cause: Exception) : IOException(cause)
 
-/** Annotations not saved yet. [toCopy]: they are to go into a copy, not into the original. */
-@Serializable
-data class Draft(val edits: Edits, val toCopy: Boolean = false)
-
 /**
  * Saves annotated documents (LOGIKA §5i, A5, A6, A9). All in the app's own storage, and only until the work is done: these files may hold what the user has removed.
  *
@@ -41,8 +39,7 @@ data class Draft(val edits: Edits, val toCopy: Boolean = false)
  */
 class AnnotationFiles(private val context: Context, private val files: FileAccess, private val texts: TextSetter) {
     private val saving = File(context.noBackupFilesDir, "saving")
-    private val drafts = File(context.noBackupFilesDir, "drafts")
-    private val drafting = Mutex()
+    val drafts = Drafts(File(context.noBackupFilesDir, "drafts"))
 
     /** One document is written, or gone on with, by one at a time: it may be open on two screens. */
     private val writing = ConcurrentHashMap<String, Mutex>()
@@ -55,9 +52,9 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
     /** A new document, whole and checked. [keeps]: so many bytes at its beginning are those of the document it was made from. */
     class NewDocument internal constructor(internal val path: File, val file: DocumentFile, internal val keeps: Long)
 
-    /** What was being done when the process ended: which address was written over, the fingerprint of the document before, and the address that one was opened at. */
+    /** What was being done when the process ended: which address was written over, the fingerprint of the document before, the address that one was opened at, and when it was: the time of the journal's own file is renewed while it waits. */
     @Serializable
-    private data class Journal(val address: String, val from: String, val opened: String = address)
+    private data class Journal(val address: String, val from: String, val opened: String = address, val time: Long = 0)
 
     private val File.journal: File get() = File(parentFile, "$name.json")
 
@@ -66,7 +63,7 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
         val old = System.currentTimeMillis() - KEPT_FOR_MILLIS
         saving.listFiles()?.forEach { if (it.name.endsWith(".json") && it.lastModified() < old) it.delete() }
         saving.listFiles()?.forEach { if (!it.name.endsWith(".json") && !it.journal.exists()) it.delete() }
-        drafts.listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
+        drafts.clean(old)
     }
 
     /** Whether the document at [uri] can be written over; nothing is written. */
@@ -108,7 +105,7 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
     /** Writes [new] over the document at [uri], which has to be [old] still. Not given up half way. Throws an [OriginalUnchangedException] or an [OriginalIncompleteException]. */
     suspend fun replace(uri: Uri, old: DocumentFile, from: String, new: NewDocument): Unit = put(new, uri, null) {
         files.open(uri, null) {}.use { if (files.fingerprint(it) != from) throw IOException("The file has changed since it was opened") }
-        write(uri, Journal(uri.toString(), from), new, new.keeps, old)
+        write(uri, Journal(uri.toString(), from, time = System.currentTimeMillis()), new, new.keeps, old)
     }
 
     /**
@@ -124,7 +121,7 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
         } catch (_: Exception) {
             false
         }
-        write(target, Journal(target.toString(), from, opened.toString()), new, if (isOld) new.keeps else 0, old.takeIf { isOld })
+        write(target, Journal(target.toString(), from, opened.toString(), System.currentTimeMillis()), new, if (isOld) new.keeps else 0, old.takeIf { isOld })
     }
 
     private suspend fun put(new: NewDocument, uri: Uri, earlier: NewDocument?, write: suspend () -> Unit): Unit = withContext(NonCancellable + Dispatchers.IO) {
@@ -254,13 +251,14 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
             } catch (_: Exception) {
                 false
             }
-            if (isWhole == null && draft(journal.from) != null) {
-                // The document as it was: nothing was written, or it was put back. The annotations come back from their draft
-                done(document)
+            if (isWhole == null && drafts.has(journal.from)) {
+                // The document as it was: nothing was written, or it was put back. The annotations come back from their draft. It was to be saved elsewhere, over a file that was there before: that one has to be whole first
+                if (uri.toString() == journal.address || isSettled(journal.address.toUri(), document)) done(document)
                 document.file.close()
                 continue
             }
-            forget(journal.from)
+            // What is in it is in the document, unless it has grown since: the document was opened again while this file couldn't be reached
+            drafts.dropUnlessNewer(journal.from, journal.time)
             // Else the annotations are nowhere but here, and perhaps the whole document too: it stays until it is saved somewhere
             // The time it is kept for begins anew
             if (isWhole == true) done(document) else note.setLastModified(System.currentTimeMillis())
@@ -273,40 +271,32 @@ class AnnotationFiles(private val context: Context, private val files: FileAcces
         return null
     }
 
-    // Drafts
-
-    suspend fun draft(fingerprint: String): Draft? = withContext(Dispatchers.IO) {
-        drafting.withLock {
-            try {
-                val kept = File(drafts, fingerprint)
-                // The time it is kept for begins anew
-                Json.decodeFromString(Draft.serializer(), kept.readText()).takeIf { !it.edits.isEmpty }?.also { kept.setLastModified(System.currentTimeMillis()) }
-            } catch (_: Exception) {
-                null
-            }
+    /** Whether the file at [uri], a beginning of the new [document] when a save over it was cut off, is whole by now, or something else again. False also when that can't be told. */
+    private suspend fun isSettled(uri: Uri, document: NewDocument): Boolean {
+        val turn = turnOf(uri)
+        // Not waited for: whoever has it may be waiting for this one
+        if (!turn.tryLock()) return false
+        try {
+            files.open(uri, null) {}.use { file -> if (document.file.size > file.size && document.file.beginsWith(file)) write(uri, null, document, file.size, null) }
+            return true
+        } catch (_: Exception) {
+            return false
+        } finally {
+            turn.unlock()
         }
     }
-
-    /** Keeps the annotations that aren't saved yet, for the case that the process ends. */
-    suspend fun keep(fingerprint: String, draft: Draft): Unit = withContext(NonCancellable + Dispatchers.IO) {
-        if (draft.edits.isEmpty) return@withContext forget(fingerprint)
-        drafting.withLock {
-            try {
-                drafts.mkdirs()
-                val next = File(drafts, "$fingerprint.new")
-                next.writeText(Json.encodeToString(Draft.serializer(), draft))
-                next.renameTo(File(drafts, fingerprint))
-            } catch (_: IOException) {
-                // No room: they are still in memory
-            }
-        }
-    }
-
-    suspend fun forget(fingerprint: String): Unit = withContext(NonCancellable + Dispatchers.IO) { drafting.withLock { File(drafts, fingerprint).delete() } }
 
     /** A copy of [file] for the page view, with the annotations at these places (by page) taken off its pages (LOGIKA §5i, A8). In memory, or in a file that has no name. */
-    suspend fun hiding(file: DocumentFile, password: String?, hidden: Map<Int, Set<Int>>): DocumentFile = withContext(Dispatchers.IO) {
-        files.workingCopy(file) { out -> PdfEditor(PdfStructure.read(file, password, searches = false) ?: throw PdfFormatException("The file is damaged")).hide(hidden, out) }
+    suspend fun hiding(file: DocumentFile, password: String?, hidden: Map<Int, Set<Int>>): DocumentFile {
+        var copy: DocumentFile? = null
+        try {
+            withContext(Dispatchers.IO) { copy = files.workingCopy(file) { out -> PdfEditor(PdfStructure.read(file, password, searches = false) ?: throw PdfFormatException("The file is damaged")).hide(hidden, out) } }
+            return checkNotNull(copy)
+        } catch (e: CancellationException) {
+            // Given up just as it was ready
+            copy?.close()
+            throw e
+        }
     }
 
     // Bytes

@@ -48,7 +48,7 @@
 
     <!-- Passwords, errors, More and Details (stage 1b) -->
     <string name="title_password">Podaj hasło</string>
-    <string name="msg_password">Plik <b>%1$s</b> jest chroniony hasłem.</string>
+    <string name="msg_password"><![CDATA[Plik <b>%1$s</b> jest chroniony hasłem.]]></string>
     <string name="hint_password">Hasło</string>
     <string name="content_description_show_password">Pokaż hasło</string>
     <string name="content_description_hide_password">Ukryj hasło</string>
@@ -269,4 +269,8 @@
     <string name="content_description_text_small">Mały tekst</string>
     <string name="content_description_text_medium">Średni tekst</string>
     <string name="content_description_text_large">Duży tekst</string>
+
+    <!-- The review before v0.1.0 -->
+    <string name="error_open_elsewhere_failed">Nie udało się otworzyć pliku w innej aplikacji.</string>
+    <string name="desc_no_annotations">Adnotacje wymagają nowszej wersji składnika systemu do obsługi dokumentów.</string>
 </resources>

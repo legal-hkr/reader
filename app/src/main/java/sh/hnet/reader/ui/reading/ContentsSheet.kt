@@ -41,10 +41,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -85,6 +83,7 @@ import sh.hnet.reader.ui.components.SwipeToRemove
 import sh.hnet.reader.ui.components.TooltipIconButton
 import sh.hnet.reader.ui.components.groupShapes
 import sh.hnet.reader.ui.components.reportFailure
+import sh.hnet.reader.ui.components.say
 import sh.hnet.reader.ui.components.settingsRowColors
 
 /** The parts of the sheet. */
@@ -138,8 +137,7 @@ fun ContentsSheet(document: DocumentState, pages: PageColors, bookmarks: Set<Int
     fun remove(page: Int) {
         scope.launch {
             if (!mark(page, false)) return@launch
-            snackbars.currentSnackbarData?.dismiss()
-            if (snackbars.showSnackbar(removed, actionLabel = undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) mark(page, true)
+            if (snackbars.say(removed, undo)) mark(page, true)
         }
     }
     val statusBar = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()

@@ -16,6 +16,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import sh.hnet.reader.Preferences
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.annotations.HighlighterInk
@@ -82,7 +84,7 @@ sealed interface ReadingMessage {
 
     data class CopyFailed(val details: String) : ReadingMessage
 
-    data class ShareFailed(val details: String) : ReadingMessage
+    data class ShareFailed(val action: DocumentAction, val details: String) : ReadingMessage
 
     data class BookmarkFailed(val details: String) : ReadingMessage
 
@@ -198,6 +200,9 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
     /** Whether the annotations kept from an earlier time have been looked for. */
     private var isDraftRead by mutableStateOf(false)
     private var annotating: Job? = null
+
+    /** What this screen's drafts are known by. */
+    private val holder = Any()
 
     /** What the pages are drawn from is changed by one at a time: taking changed annotations off them, and saving. */
     private val renewing = Mutex()
@@ -490,7 +495,15 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
     private fun leaveDocument() {
         keeping?.cancel()
         marking?.cancel()
-        annotating?.cancel()
+        val last = annotating
+        last?.cancel()
+        fingerprint?.let {
+            app.appScope.launch {
+                // A draft may just be on its way to the disk
+                last?.join()
+                app.annotations.drafts.release(it, holder)
+            }
+        }
         bookmarks = null
         (state as? ReadingState.Ready)?.document?.close()
     }
@@ -568,18 +581,34 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val annotations = document.annotations
         annotating?.cancel()
         annotating = viewModelScope.launch {
-            annotations.ink = app.preferences.highlighter.first()
-            annotations.penInk = app.preferences.pen.first()
-            annotations.penWidth = app.preferences.penWidth.first()
-            annotations.textLook = app.preferences.textLook.first()
-            fingerprint?.let { app.annotations.draft(it) }?.takeIf { showsAnnotations }?.let { draft ->
+            takeTools(annotations)
+            fingerprint?.let { app.annotations.drafts.open(it, holder) }?.takeIf { showsAnnotations }?.let { draft ->
                 annotations.open(draft.toCopy || unfinished != null || !app.annotations.isWritable(uri), draft.edits)
             }
             isDraftRead = true
             launch {
-                snapshotFlow { Draft(annotations.unsaved, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.keep(it, draft) } }
+                snapshotFlow { Draft(annotations.unsaved, annotations.toCopy).takeUnless { annotations.isSaving } }.filterNotNull().drop(1).collect { draft -> fingerprint?.let { app.annotations.drafts.keep(it, draft, holder) } }
             }
             snapshotFlow { annotations.toHide to annotations.hidden }.filter { (wanted, now) -> wanted != now }.collect { renewing.withLock { hide(document) } }
+        }
+    }
+
+    /** The inks and looks used last. */
+    private suspend fun takeTools(annotations: DocumentAnnotations) {
+        annotations.ink = app.preferences.highlighter.first()
+        annotations.penInk = app.preferences.pen.first()
+        annotations.penWidth = app.preferences.penWidth.first()
+        annotations.textLook = app.preferences.textLook.first()
+    }
+
+    /** Writes down a tool's ink or look for the next time. A full disk mustn't end the app in the middle of the work: the choice holds for this time then. */
+    private fun remember(write: suspend Preferences.() -> Unit) {
+        app.appScope.launch {
+            try {
+                app.preferences.write()
+            } catch (_: IOException) {
+                // It is on the screen already
+            }
         }
     }
 
@@ -608,6 +637,8 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val document = (state as? ReadingState.Ready)?.document ?: return
         if (document.annotations.isOpen) return document.annotations.what()
         viewModelScope.launch {
+            // Settings may have been reset or restored since the document was opened
+            takeTools(document.annotations)
             val question = when {
                 !document.guide.canBeWritten() -> {
                     sent.trySend(ReadingMessage.NotAnnotatable)
@@ -654,18 +685,18 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         when (ink) {
             is HighlighterInk -> {
                 annotations?.ink = ink
-                app.appScope.launch { app.preferences.setHighlighter(ink) }
+                remember { setHighlighter(ink) }
             }
             is PenInk -> {
                 annotations?.penInk = ink
-                app.appScope.launch { app.preferences.setPen(ink) }
+                remember { setPen(ink) }
             }
         }
     }
 
     fun chooseWidth(width: PenWidth) {
         (state as? ReadingState.Ready)?.document?.annotations?.penWidth = width
-        app.appScope.launch { app.preferences.setPenWidth(width) }
+        remember { setPenWidth(width) }
     }
 
     /** The look of the text being typed, and of those to come. */
@@ -673,7 +704,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val annotations = (state as? ReadingState.Ready)?.document?.annotations ?: return
         annotations.changeText(change)
         val look = annotations.textLook
-        app.appScope.launch { app.preferences.setTextLook(look) }
+        remember { setTextLook(look) }
     }
 
     /** Back to reading; what hasn't been saved is gone. */
@@ -682,7 +713,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val annotations = document.annotations
         if (annotations.isSaving) return
         annotations.close()
-        fingerprint?.let { app.appScope.launch { app.annotations.forget(it) } }
+        fingerprint?.let { app.appScope.launch { app.annotations.drafts.forget(it, holder) } }
         viewModelScope.launch {
             renewing.withLock {
                 val file = file ?: return@launch
@@ -745,6 +776,8 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
             sent.trySend(ReadingMessage.AnnotationsNotSaved(error.describe()))
         }
         val (new, fingerprint) = try {
+            // Annotations are known by their places in the file: in another one they would be others
+            if (app.files.fingerprint(old) != from) throw IOException("The file has changed since it was opened")
             val new = app.annotations.make(old, password, document.pageCount, steps.now)
             new to app.files.fingerprint(new.file)
         } catch (e: Exception) {
@@ -786,7 +819,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
             new.file.close()
             return failed(e)
         }
-        app.annotations.forget(from)
+        app.annotations.drafts.forget(from, holder)
         app.history.rewritten(from, fingerprint, isCopy = target != null)
         if (document.isClosed || (state as? ReadingState.Ready)?.document !== document) return new.file.close()
         file?.close()
@@ -904,7 +937,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            ReadingMessage.ShareFailed(e.describe())
+                            ReadingMessage.ShareFailed(action, e.describe())
                         }
                     )
                 }

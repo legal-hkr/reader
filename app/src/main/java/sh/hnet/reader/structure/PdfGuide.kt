@@ -49,9 +49,11 @@ class PdfGuide(private val structure: PdfStructure) {
     private fun readPages(): List<PdfPage> {
         val pages = ArrayList<PdfPage>()
         val seen = HashSet<Int>()
+        // Not every entry is an object of its own: lists that hold themselves grow with each level
+        var left = MOST_STEPS
 
         fun walk(entry: PdfObject, above: Inherited, depth: Int) {
-            if (pages.size >= MOST_PAGES) return
+            if (pages.size >= MOST_PAGES || --left < 0) return
             val node = dictionary(entry)
             val inherited = node?.let(above::with) ?: above
             val kids = node?.get("Kids")
@@ -88,11 +90,13 @@ class PdfGuide(private val structure: PdfStructure) {
     private fun readNames(): Map<String, PdfObject> {
         val names = HashMap<String, PdfObject>()
         val seen = HashSet<Int>()
+        // As with the pages
+        var left = MOST_STEPS
 
         fun walk(entry: PdfObject?, depth: Int) {
-            if (depth > MOST_DEPTH || names.size > MOST_NAMES || entry is PdfReference && !seen.add(entry.number)) return
+            if (depth > MOST_DEPTH || names.size > MOST_NAMES || --left < 0 || entry is PdfReference && !seen.add(entry.number)) return
             val node = dictionary(entry) ?: return
-            array(node["Names"])?.chunked(2)?.forEach { pair -> if (pair.size == 2) (resolve(pair[0]) as? PdfString)?.let { names.putIfAbsent(it.key, pair[1]) } }
+            array(node["Names"])?.also { left -= it.size }?.chunked(2)?.forEach { pair -> if (pair.size == 2) (resolve(pair[0]) as? PdfString)?.let { names.putIfAbsent(it.key, pair[1]) } }
             array(node["Kids"])?.forEach { walk(it, depth + 1) }
         }
         walk(dictionary(root?.get("Names"))?.get("Dests"), 0)
@@ -200,21 +204,29 @@ class PdfGuide(private val structure: PdfStructure) {
     fun annotations(page: Int): List<PageAnnotation> {
         val shown = pages.getOrNull(page) ?: return emptyList()
         val annotations = array(dictionary(shown.entry)?.get("Annots")) ?: return emptyList()
+        room = MOST_PARTS
         val answered = annotations.mapNotNullTo(HashSet()) { attempt { (dictionary(it)?.get("IRT") as? PdfReference)?.number } }
-        return annotations.mapIndexedNotNull { place, value -> attempt { annotation(value, shown, place, value is PdfReference && value.number in answered) } }
+        // From the end, where this app's own stand: if there is no room for all, others are left out
+        return annotations.indices.reversed().mapNotNull { place -> annotations[place].let { attempt { annotation(it, shown, place, it is PdfReference && it.number in answered) } } }.asReversed()
     }
+
+    // How many more boxes and points the annotations of the page being read may have: many can share one long list
+    private var room = 0
 
     private fun annotation(value: PdfObject, page: PdfPage, place: Int, isAnswered: Boolean): PageAnnotation? {
         val entry = dictionary(value) ?: return null
         val kind = name(entry["Subtype"]).takeIf { it in KINDS } ?: return null
         if ((number(entry["F"]) ?: 0.0).toInt() and HIDDEN != 0) return null
         val whole = box(entry["Rect"]) ?: return null
+        // Each counts, also one without boxes or points of its own
+        if (room-- <= 0) return null
         val canChange = value is PdfReference
         val opacity = (number(entry["CA"]) ?: 1.0).coerceIn(0.0, 1.0)
         if (kind == "Ink" || kind == "Stamp") {
             if (!page.shows(whole)) return null
             val width = width(entry)
-            val lines = inkLines(entry)
+            val lines = if (room > 0) inkLines(entry) else null
+            room -= lines?.sumOf { it.size } ?: 0
             // On a page of next to no size a point may be infinitely far
             val seen = lines?.map { line -> line.map { (x, y) -> page.point(x, y) } }?.takeIf { all -> all.all { line -> line.all { it.x.isFinite() && it.y.isFinite() } } }
             // A stamp with lines is this app's; one another program has moved or stretched no longer lies where they do, and is a stamp like any other
@@ -225,7 +237,7 @@ class PdfGuide(private val structure: PdfStructure) {
             if (!page.shows(whole)) return null
             return text(entry, whole, page, place, canChange) ?: PageMark(place, PageMark.Kind.TEXT, listOf(page.seen(whole)), emptyList(), 0, opacity, canChange)
         }
-        val boxes = (lines(entry, whole, MOST_MARKED) ?: listOf(whole)).filter { page.shows(it) }.takeIf { it.isNotEmpty() }?.map { page.seen(it) } ?: return null
+        val boxes = (lines(entry, whole, MOST_MARKED) ?: listOf(whole)).also { room -= it.size }.filter { page.shows(it) }.takeIf { it.isNotEmpty() }?.map { page.seen(it) } ?: return null
         val color = color(entry["C"])
         if (kind != "Highlight") return PageMark(place, if (kind == "Underline") PageMark.Kind.UNDERLINE else PageMark.Kind.STRIKE_OUT, boxes, textLines(entry, whole, page, isUnder = kind == "Underline"), color ?: 0, opacity, canChange)
         return PageHighlight(place, boxes, color, canChange, hasNote = isAnswered || (resolve(entry["Contents"]) as? PdfString)?.bytes?.isNotEmpty() == true)
@@ -302,8 +314,10 @@ class PdfGuide(private val structure: PdfStructure) {
     /** Whether anybody has signed the document: a field for a signature may also stand empty. */
     fun isSigned(): Boolean {
         val seen = HashSet<Int>()
+        // As with the pages
+        var left = MOST_STEPS
         fun signed(entry: PdfObject, inherited: String?, depth: Int): Boolean {
-            if (depth > MOST_DEPTH || entry is PdfReference && !seen.add(entry.number)) return false
+            if (depth > MOST_DEPTH || --left < 0 || entry is PdfReference && !seen.add(entry.number)) return false
             val field = dictionary(entry) ?: return false
             val kind = name(field["FT"]) ?: inherited
             return kind == "Sig" && dictionary(field["V"]) != null || array(field["Kids"])?.any { signed(it, kind, depth + 1) } == true
@@ -343,6 +357,12 @@ class PdfGuide(private val structure: PdfStructure) {
         const val MOST_DEPTH = 32
         const val MOST_PAGES = 200_000
         const val MOST_NAMES = 200_000
+
+        /** Entries looked at in one of the file's trees. */
+        const val MOST_STEPS = 1_000_000
+
+        /** The annotations of a page with all their boxes and points. */
+        const val MOST_PARTS = 500_000
         const val MOST_ENTRIES = 20_000
         const val ENTRIES_AT_ONCE = 32
         const val MOST_LINKS = 5_000

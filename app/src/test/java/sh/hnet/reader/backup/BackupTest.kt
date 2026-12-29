@@ -1,6 +1,7 @@
 package sh.hnet.reader.backup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,6 +10,12 @@ class BackupTest {
 
     @Test
     fun comesBackAsItWas() = assertEquals(BackupCheck.Valid(backup), Backup.check(Backup.encode(backup)))
+
+    @Test
+    fun withoutSettings() {
+        val check = Backup.check("""{"format":"sh.hnet.reader.backup","formatVersion":1,"appVersion":"0.4.0","appVersionCode":9,"createdAt":""}""")
+        assertNull((check as BackupCheck.Valid).backup.settings)
+    }
 
     @Test
     fun settingsItDoesNotKnow() {

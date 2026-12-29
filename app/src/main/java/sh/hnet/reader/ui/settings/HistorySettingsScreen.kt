@@ -20,7 +20,7 @@ import sh.hnet.reader.ui.start.ClearHistoryDialog
 import sh.hnet.reader.ui.start.attempt
 import sh.hnet.reader.ui.start.turnOffWithUndo
 
-/** Settings › History (SPEC §6.13.3): one switch for the list and the reading places. Turning it off clears both. */
+/** Settings › History (SPEC §6.13.3): one switch for the list, the reading places and the bookmarks. Turning it off clears them all. */
 @Composable
 fun HistorySettingsScreen(onBack: () -> Unit, messages: Messages) {
     val app = LocalContext.current.applicationContext as ReaderApplication

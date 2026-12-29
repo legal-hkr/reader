@@ -70,8 +70,13 @@ class BackupManager(private val app: ReaderApplication, private val stamps: Shar
 
     /** Replaces the settings with the backup's. A history turned off there is turned off and cleared here, as by its switch, but without Undo: the dialog has said so. */
     suspend fun restore(backup: BackupFile) {
-        app.preferences.replace(backup.settings)
-        if (backup.settings.history == false) app.history.forget(app.history.turnOff()) else app.history.turnOn()
+        val settings = backup.settings ?: return
+        app.preferences.replace(settings)
+        when (settings.history) {
+            true -> app.history.turnOn()
+            false -> app.forgetAll(app.history.turnOff())
+            null -> Unit
+        }
     }
 
     private suspend fun snapshot() = BackupFile(

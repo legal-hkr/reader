@@ -70,10 +70,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -165,6 +163,7 @@ import sh.hnet.reader.ui.components.StatusCard
 import sh.hnet.reader.ui.components.TooltipIconButton
 import sh.hnet.reader.ui.components.TooltipIconToggleButton
 import sh.hnet.reader.ui.components.reportFailure
+import sh.hnet.reader.ui.components.say
 
 /** The floating toolbar's place under the last page: 64 dp of it, 12 dp under and 20 dp above. */
 private val TOOLBAR_ROOM = 96.dp
@@ -530,8 +529,7 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
     private fun offerBack(message: String) {
         offer?.cancel()
         offer = scope.launch {
-            snackbars.currentSnackbarData?.dismiss()
-            if (snackbars.showSnackbar(message, actionLabel = resources.getString(R.string.button_jump_back), duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) back()
+            if (snackbars.say(message, resources.getString(R.string.button_jump_back))) back()
         }
     }
 
@@ -541,7 +539,7 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
         scope.launch { document.goBack(motion) }
     }
 
-    /** A screen or a page on, or back, by a key. */
+    /** A page on, or back, by a key. */
     fun turn(isForward: Boolean) {
         val document = document ?: return
         scope.launch { document.turnPage(isForward, motion) }
@@ -560,10 +558,7 @@ private class Ways(private val document: DocumentState?, private val snackbars: 
     }
 
     fun say(message: Int, vararg values: Any) {
-        scope.launch {
-            snackbars.currentSnackbarData?.dismiss()
-            snackbars.showSnackbar(resources.getString(message, *values), duration = SnackbarDuration.Short)
-        }
+        scope.launch { snackbars.say(resources.getString(message, *values)) }
     }
 }
 
@@ -618,15 +613,14 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
     val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCUMENT_TYPE)) { if (it != null) model.saveCopy(it) }
 
     fun say(message: Int) {
-        scope.launch {
-            snackbars.currentSnackbarData?.dismiss()
-            snackbars.showSnackbar(resources.getString(message), duration = SnackbarDuration.Short)
-        }
+        scope.launch { snackbars.say(resources.getString(message)) }
     }
 
     fun fail(message: Int, details: String) {
         scope.reportFailure(snackbars, resources.getString(message), details, resources.getString(R.string.button_show)) { show(it) }
     }
+
+    fun notHanded(action: DocumentAction, details: String) = fail(if (action == DocumentAction.SHARE) R.string.error_share_failed else R.string.error_open_elsewhere_failed, details)
 
     fun hand(uri: Uri, action: DocumentAction, again: (Exception) -> Unit) {
         try {
@@ -634,21 +628,26 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
         } catch (e: SecurityException) {
             again(e)
         } catch (e: Exception) {
-            fail(R.string.error_share_failed, e.describe())
+            notHanded(action, e.describe())
         }
+    }
+
+    fun give(action: DocumentAction) {
+        // The original isn't whole: only the document on the screen is
+        if (model.unfinished != null) model.copyForOthers(action) else hand(model.uri, action) { model.copyForOthers(action) }
     }
 
     val receive by rememberUpdatedState<(ReadingMessage) -> Unit> { message ->
         when (message) {
             is ReadingMessage.CopySaved -> say(R.string.msg_copy_saved)
             is ReadingMessage.CopyFailed -> fail(R.string.error_copy_not_saved, message.details)
-            is ReadingMessage.ShareFailed -> fail(R.string.error_share_failed, message.details)
+            is ReadingMessage.ShareFailed -> notHanded(message.action, message.details)
             is ReadingMessage.BookmarkFailed -> fail(R.string.error_bookmark, message.details)
             is ReadingMessage.AnnotationsSaved -> say(R.string.msg_annotations_saved)
             is ReadingMessage.AnnotationsNotSaved -> fail(R.string.error_annotations_not_saved, message.details)
             is ReadingMessage.AnnotationNotChanged -> fail(R.string.error_annotation_not_changed, message.details)
             is ReadingMessage.NotAnnotatable -> say(R.string.error_not_annotatable)
-            is ReadingMessage.CopyForOthers -> hand(message.uri, message.action) { fail(R.string.error_share_failed, it.describe()) }
+            is ReadingMessage.CopyForOthers -> hand(message.uri, message.action) { notHanded(message.action, it.describe()) }
         }
     }
     LaunchedEffect(model) { model.messages.collect { receive(it) } }
@@ -661,9 +660,9 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
                 fail(R.string.error_copy_not_saved, e.describe())
             }
         },
-        onShare = { hand(model.uri, DocumentAction.SHARE) { model.copyForOthers(DocumentAction.SHARE) } },
+        onShare = { give(DocumentAction.SHARE) },
         onOpenElsewhere = {
-            if (context.hasOtherReaders()) hand(model.uri, DocumentAction.OPEN) { model.copyForOthers(DocumentAction.OPEN) } else say(R.string.error_no_other_app)
+            if (context.hasOtherReaders()) give(DocumentAction.OPEN) else say(R.string.error_no_other_app)
         },
         // Only what the document allows, on a phone that prints
         onPrint = if (model.printable && prints) {

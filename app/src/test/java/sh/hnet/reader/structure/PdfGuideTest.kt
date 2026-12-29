@@ -51,6 +51,45 @@ class PdfGuideTest {
         assertEquals(0, guide(file("600", "1e999")).annotations(0).size)
     }
 
+    private fun hostile(root: String, vararg objects: String): ByteArray = buildString {
+        append("%PDF-1.4\n1 0 obj\n<< /Type /Catalog $root >>\nendobj\n")
+        objects.forEachIndexed { i, body -> append("${i + 2} 0 obj\n$body\nendobj\n") }
+        append("trailer\n<< /Root 1 0 R /Size ${objects.size + 2} >>\n")
+    }.toByteArray()
+
+    /** Lists that hold themselves, twice on each level, by way of entries that are no objects of their own. */
+    @Test(timeout = 20_000)
+    fun listsThatHoldThemselvesComeToAnEnd() {
+        val twice = "[<< /Kids 3 0 R >> << /Kids 3 0 R >>]"
+        guide(hostile("/Pages 2 0 R", "<< /Kids 3 0 R >>", twice)).pages
+        assertEquals(false, guide(hostile("/AcroForm << /Fields 3 0 R >>", "null", twice)).isSigned())
+        // A name is looked for: that reads them all
+        val named = guide(hostile("/Pages 2 0 R /Names << /Dests << /Kids 3 0 R >> >>", "<< /Kids [4 0 R] >>", twice, "<< /Type /Page /Annots [<< /Subtype /Link /Rect [0 0 9 9] /Dest (a) >>] >>"))
+        assertEquals(emptyList<PageLink>(), named.links(0))
+    }
+
+    @Test(timeout = 20_000)
+    fun annotationsThatShareALongListDoNotFillTheMemory() {
+        val quads = "0 9 9 9 0 0 9 0 ".repeat(10_000)
+        val page = guide(hostile("/Pages 2 0 R", "<< /Kids [3 0 R] >>", "<< /Type /Page /Annots [${"4 0 R ".repeat(3_000)}] >>", "<< /Subtype /Highlight /Rect [0 0 9 9] /QuadPoints 5 0 R >>", "[$quads]")).annotations(0)
+        assertTrue("${page.size}", page.size in 1..60)
+        val stamps = guide(hostile("/Pages 2 0 R", "<< /Kids [3 0 R] >>", "<< /Type /Page /Annots [${"4 0 R ".repeat(900_000)}] >>", "<< /Subtype /Stamp /Rect [0 0 9 9] >>")).annotations(0)
+        assertEquals(500_000, stamps.size)
+    }
+
+    @Test(timeout = 20_000)
+    fun aPageInAHundredThousandPartsIsReadInTime() {
+        val body = "<< /Length 30 >>\nstream\nq 9 0 0 9 0 0 cm /P Do Q      \nendstream"
+        val parts = guide(hostile("/Pages 2 0 R", "<< /Kids [3 0 R] >>", "<< /Type /Page /Contents [${"4 0 R ".repeat(100_000)}] /Resources << /XObject << /P 5 0 R >> >> >>", body, "<< /Subtype /Image /Length 0 >>\nstream\n\nendstream"))
+        assertTrue(parts.pictures(0).isNotEmpty())
+    }
+
+    @Test(timeout = 20_000)
+    fun trailersThatHaveNoEndAreGivenUp() {
+        val file = hostile("/Pages 2 0 R", "<< /Kids [] >>") + "trailer<</A[".repeat(20_000).toByteArray()
+        assertEquals(0, guide(file).pages.size)
+    }
+
     @Test
     fun readsTheContents() {
         for ((name, password) in listOf("guide" to null, "guide-protected" to "haslo")) {

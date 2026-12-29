@@ -458,6 +458,14 @@ class PdfStructure private constructor(private val source: ByteSource, private v
         var root: Int? = null
         var current = 0
         val objectStreams = LinkedHashSet<Int>()
+        // What only looks like a trailer may be read far on before that is seen
+        var left = MOST_TRIED
+        fun tried(from: Long, read: PdfParser.() -> PdfDictionary?) {
+            if (left <= 0) return
+            val parser = PdfParser(input, from)
+            attempt { parser.read() }?.let { if (it["Root"] != null) found = it }
+            left -= parser.position - from
+        }
         var at = 0L
         while (at < input.size) {
             when (input[at]) {
@@ -466,12 +474,12 @@ class PdfStructure private constructor(private val source: ByteSource, private v
                     place(number, start + 1, replace = true)
                     current = number
                 }
-                't'.code -> if (input.startsWith("trailer", at)) attempt { PdfParser(input, at + 7).value() as? PdfDictionary }?.let { if (it["Root"] != null) found = it }
+                't'.code -> if (input.startsWith("trailer", at)) tried(at + 7) { value() as? PdfDictionary }
                 '/'.code -> when {
                     input.startsWith("/ObjStm", at) -> objectStreams += current
                     input.startsWith("/Catalog", at) -> root = current
                     // A table that is a stream has the trailer's entries in its dictionary
-                    input.startsWith("/XRef", at) && input[at + 5] != 'S'.code -> attempt { (PdfParser(input, places[current] - 1).indirect().value as? PdfStream)?.dictionary }?.let { if (it["Root"] != null) found = it }
+                    input.startsWith("/XRef", at) && input[at + 5] != 'S'.code -> tried(places[current] - 1) { (indirect().value as? PdfStream)?.dictionary }
                 }
             }
             at++
@@ -575,5 +583,8 @@ class PdfStructure private constructor(private val source: ByteSource, private v
         private const val MOST_OBJECTS = 8_388_607
         private const val MOST_BYTES = 32L shl 20
         private const val MOST_SEARCHED = 256L shl 20
+
+        /** Of all that looks like a trailer, in a damaged file; real ones are a few hundred bytes each. */
+        private const val MOST_TRIED = 32L shl 20
     }
 }

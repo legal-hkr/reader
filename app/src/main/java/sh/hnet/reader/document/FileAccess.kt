@@ -47,7 +47,7 @@ sealed interface Glance {
     data object Unknown : Glance
 }
 
-/** Reads the files other apps hand over (SPEC §7.2), writes copies where the user wants them. Nothing of a document stays with the app, except a copy made for another app, for a day. */
+/** Reads the files other apps hand over (SPEC §7.2), writes copies where the user wants them. Nothing of a document stays with the app from here, except a copy made for another app, for a day; what a save keeps is in [AnnotationFiles]. */
 class FileAccess(private val context: Context) {
     private val directory = File(context.cacheDir, "opening")
     private val shared = File(context.cacheDir, "share")
@@ -59,6 +59,16 @@ class FileAccess(private val context: Context) {
     /** At every start of the app: old copies made for other apps, and a file left when the process ended between creating it and taking its name away. */
     fun clean() {
         directory.deleteRecursively()
+        deleteOldCopies()
+    }
+
+    /** Also while the app lives on: a copy may be as large as a book. */
+    suspend fun dropOldCopies(): Unit = withContext(Dispatchers.IO) { deleteOldCopies() }
+
+    /** All of them: the user clears the history. */
+    suspend fun dropCopies(): Unit = withContext(Dispatchers.IO) { shared.deleteRecursively() }
+
+    private fun deleteOldCopies() {
         // Not the new ones: the system may have started the app only for another one to read its copy
         val old = System.currentTimeMillis() - SHARED_FOR_MILLIS
         shared.listFiles()?.forEach { folder -> if ((folder.name.toLongOrNull() ?: 0) !in old..System.currentTimeMillis()) folder.deleteRecursively() }
@@ -246,6 +256,7 @@ class FileAccess(private val context: Context) {
 
     /** An address of the app's own for another app, when the document's own can't be passed on: a copy under [name], kept for a day. */
     suspend fun forOtherApps(file: DocumentFile, name: String): Uri = withContext(Dispatchers.IO) {
+        deleteOldCopies()
         val folder = File(shared, System.currentTimeMillis().toString())
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No place for a temporary file")
         try {

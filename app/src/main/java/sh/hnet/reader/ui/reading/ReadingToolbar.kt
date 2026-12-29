@@ -26,7 +26,7 @@ import sh.hnet.reader.ui.components.TooltipIconButton
 /** The items of More (SPEC §6.11). [onPrint]: null when the document can't be printed. */
 class MoreActions(val onSaveCopy: () -> Unit, val onShare: () -> Unit, val onOpenElsewhere: () -> Unit, val onPrint: (() -> Unit)?, val onDetails: () -> Unit, val onSettings: () -> Unit)
 
-/** The document's tools at the bottom of the reading screen (SPEC §5.2): only those that already work. [onContents]: null for a document of one page; [onAnnotate]: null on a phone whose system doesn't draw annotations; [onView] opens the choice of how pages look. */
+/** The document's tools at the bottom of the reading screen (SPEC §5.2). [onContents]: null for a document of one page; [onAnnotate]: null on a phone whose system doesn't draw annotations; [onView] opens the choice of how pages look. */
 @Composable
 fun ReadingToolbar(actions: MoreActions, onSearch: (() -> Unit)?, onContents: (() -> Unit)?, onAnnotate: (() -> Unit)?, onView: () -> Unit, modifier: Modifier = Modifier) {
     var more by remember { mutableStateOf(false) }

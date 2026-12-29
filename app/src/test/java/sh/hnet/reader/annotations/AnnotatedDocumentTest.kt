@@ -80,6 +80,23 @@ class AnnotatedDocumentTest {
         }
     }
 
+    /** This app's stand after all others: however many there are, they have to be found again, or nothing could be saved. */
+    @Test
+    fun onAPageWithThousandsOfOthers() {
+        val others = "<< /Subtype /Link /Rect [0 0 9 9] >> ".repeat(6_000) + "<< /Subtype /Highlight /Rect [0 0 9 9] /QuadPoints 4 0 R >> ".repeat(60)
+        val quads = "0 9 9 9 0 0 9 0 ".repeat(10_000)
+        val objects = listOf("<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [$others] >>", "[$quads]")
+        val text = StringBuilder("%PDF-1.4\n")
+        val places = objects.mapIndexed { i, body -> text.length.also { text.append("${i + 1} 0 obj\n$body\nendobj\n") } }
+        val table = text.length
+        text.append("xref\n0 5\n0000000000 65535 f \n")
+        for (place in places) text.append(place.toString().padStart(10, '0')).append(" 00000 n \n")
+        val file = text.append("trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n$table\n%%EOF\n").toString().toByteArray()
+        val (once, _) = written(file, Edits().adding(0, lines, red))
+        assertEquals(red, highlights(once, 0).last().color)
+        assertEquals(1, ownAnnotations(PdfStructure.read(ByteArraySource(once))!!).size)
+    }
+
     @Test
     fun allOwnOnesGoAtOnceAndLeaveTheFileAsItWas() {
         fun own(file: ByteArray) = ownAnnotations(PdfStructure.read(ByteArraySource(file), "u")!!)

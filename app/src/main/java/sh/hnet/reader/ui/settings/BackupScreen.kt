@@ -124,7 +124,7 @@ private fun rememberRestoreAction(messages: Messages): RestoreAction {
                 Text(boldNamesResource(R.string.msg_restore_from, picked.fileName, backupDate(context, backup.createdAt), backup.appVersion))
                 Text(stringResource(R.string.msg_restore_replaces))
                 // What that switch does by itself, but there it can be undone
-                if (backup.settings.history == false) Text(stringResource(R.string.msg_restore_clears_history))
+                if (backup.settings?.history == false) Text(stringResource(R.string.msg_restore_clears_history))
             }
         }
     }

@@ -7,9 +7,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import sh.hnet.reader.backup.BackupManager
 import sh.hnet.reader.data.DocumentRecord
 import sh.hnet.reader.data.History
+import sh.hnet.reader.data.Removed
 import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.FileAccess
 import sh.hnet.reader.document.Previews
@@ -55,15 +57,24 @@ class ReaderApplication : Application() {
     /** Draws the pages of every open document. */
     val engine: PageEngine by lazyEngine
 
+    /** Undo isn't offered any more, or never was: of the documents remembered nothing stays, not even the copies made for other apps. */
+    suspend fun forgetAll(removed: Removed) {
+        history.forget(removed)
+        files.dropCopies()
+    }
+
     override fun onCreate() {
         super.onCreate()
         files.clean()
         annotations.clean()
+        // Accesses an earlier process had no time to give back, also when no document is opened this time (LOGIKA §5a, H4)
+        appScope.launch { history.prepare() }
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_UI_HIDDEN && lazyEngine.isInitialized()) engine.trim()
+        if (level >= TRIM_MEMORY_UI_HIDDEN) appScope.launch { files.dropOldCopies() }
         if (level >= TRIM_MEMORY_BACKGROUND && lazyPreviews.isInitialized()) previews.clear()
     }
 }

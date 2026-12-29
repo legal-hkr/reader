@@ -441,8 +441,10 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
 
     /** Nothing on a page is ever cut: it isn't shown before this (M4). */
     private suspend fun check(page: Int) {
-        val image = picture(Piece.Soft(page, softWidth))?.image?.asAndroidBitmap() ?: return
-        learn(page, withContext(Dispatchers.Default) { printOn(image.pixels()) }, image.width)
+        val width = softWidth
+        val image = picture(Piece.Soft(page, width))?.image?.asAndroidBitmap() ?: return
+        // The width asked for: the picture of a very long page is narrower, and the page would be looked at again without end
+        learn(page, withContext(Dispatchers.Default) { printOn(image.pixels()) }, width)
     }
 
     private fun learn(page: Int, print: PageBox?, width: Int) {
@@ -636,7 +638,7 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     private var byKeys = false
 
     /** A finger moves the page: keys don't. */
-    var isDragged = false
+    var isDragged by mutableStateOf(false)
 
     /** The finger has let go between two pages at [velocity] pixels a second, one quicker than [least] turning the page; [from] and [began] as in [Viewport.pageAfter]. */
     suspend fun settle(velocity: Float, from: Int, began: Double, least: Float, spec: AnimationSpec<Float>) {
@@ -652,8 +654,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
 
     /** A key: to the next page or the one before (LOGIKA §5h, G2, G3). Pressed again on the way it goes on from where that leads. No jump that could be taken back. */
     suspend fun turnPage(isForward: Boolean, spec: AnimationSpec<Float>) {
-        // A finger has the page, or has just let it go
-        if (isDragged || selection.isChanging || isBetweenPages && !isJumping) return
+        // A finger has the page or draws on it, or has just let it go
+        if (isDragged || selection.isChanging || annotations.isStroking || isBetweenPages && !isJumping) return
         finishZoom()
         if (isOnePage) {
             val place = shownLast?.pressed(isForward) ?: return
@@ -700,6 +702,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
 
     /** Brings a [part] of [page] that the search has found to the screen; one that is seen already leaves the page where it is. All of them are one jump until [endTries]. */
     suspend fun reveal(page: Int, part: PageBox, spec: AnimationSpec<Float>, onLeft: () -> Unit) {
+        // Found while the reader moves the page: not from under the finger
+        snapshotFlow { isDragged }.first { !it }
         finishZoom()
         if (!search.isOpen || viewport?.shows(page, part) != false) return
         move(Spot(page, part.top, part.left), spec, to = { it.placeShowing(page, part) }) { left, way ->
@@ -906,10 +910,10 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
         if (isAtWidth(view)) pageAt(view, at)?.let(::text)
     }
 
-    /** No second tap came: words still being read aren't needed. */
+    /** No second tap came: words still being read aren't needed, unless a stroke of the highlighter waits for them. */
     fun dropColumn() {
         val all = texts.entries.iterator()
-        for ((page, text) in all) if (!text.isCompleted && page != heldText) {
+        for ((page, text) in all) if (!text.isCompleted && page != heldText && !annotations.waitsFor(page)) {
             text.cancel()
             all.remove()
         }

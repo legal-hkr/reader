@@ -1,5 +1,7 @@
 package sh.hnet.reader.structure
 
+import java.io.ByteArrayOutputStream
+
 /**
  * Finds where pictures lie on a page (LOGIKA §5d, C4). Follows the page's drawing orders only as far as that needs: the coordinates, the clip, pictures and the forms that hold more orders. Boxes are left, bottom, right and top in the page's own coordinates; a clip that isn't a rectangle counts as the one around it.
  *
@@ -14,13 +16,23 @@ internal class PictureFinder(private val resolve: (PdfObject?) -> PdfObject?, pr
 
     /** @param contents A stream, or an array of streams that count as one */
     fun find(contents: PdfObject?, resources: PdfObject?): List<DoubleArray> {
-        val parts = (resolve(contents) as? PdfArray)?.items ?: listOf(contents)
-        val bytes = parts.mapNotNull { content(it) }.fold(ByteArray(0)) { all, part -> if (all.isEmpty()) part else all + SPACE + part }
-        follow(bytes, resolve(resources) as? PdfDictionary, State(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), null), 0)
+        val parts = (resolve(contents) as? PdfArray)?.items?.take(MOST_STREAMS) ?: listOf(contents)
+        val bytes = ByteArrayOutputStream()
+        for (part in parts) content(part)?.let {
+            bytes.write(it)
+            bytes.write(' '.code)
+        }
+        follow(bytes.toByteArray(), resolve(resources) as? PdfDictionary, State(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), null), 0)
         return found
     }
 
-    private fun content(stream: PdfObject?): ByteArray? = read(stream, left)?.also { left -= it.size }
+    private fun content(stream: PdfObject?): ByteArray? {
+        if (left <= 0) return null
+        val bytes = read(stream, left)
+        // One that is too long was unpacked for nothing, and may be asked for again and again
+        left -= bytes?.size ?: LOST_BYTES
+        return bytes
+    }
 
     private fun follow(bytes: ByteArray, resources: PdfDictionary?, start: State, depth: Int) {
         val orders = Orders(bytes)
@@ -222,11 +234,12 @@ internal class PictureFinder(private val resolve: (PdfObject?) -> PdfObject?, pr
     private companion object {
         /** Unpacked; a drawing with more orders than this takes too long for what it is worth. */
         const val MOST_BYTES = 8L shl 20
+        const val LOST_BYTES = 128 shl 10
+        const val MOST_STREAMS = 10_000
         const val MOST_PICTURES = 1_000
         const val MOST_DEPTH = 8
         const val MOST_KEPT = 256
         const val LOOKED_AT = 12
-        val SPACE = byteArrayOf(32)
         val INLINE_MASK = setOf("IM", "ImageMask")
         val ESCAPE = Regex("#([0-9A-Fa-f]{2})")
     }

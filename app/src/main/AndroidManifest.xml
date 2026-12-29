@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Privacy: no permissions yet. Each one is added with the stage that needs it and listed in CLAUDE.md. -->
+    <!-- Privacy: no permissions at all, not even the Internet. The app opens only the files the user gives it. -->
 
     <queries>
         <!-- Whether another app opens documents (More, Open in another app) -->

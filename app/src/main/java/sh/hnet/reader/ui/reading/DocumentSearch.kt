@@ -38,10 +38,10 @@ import sh.hnet.reader.text.SearchQuery
  */
 @Stable
 class DocumentSearch(private val document: DocumentState, private val opened: () -> DocumentSource, private val engine: PageEngine, private val scope: CoroutineScope, private val pageCount: Int) {
-    /** False on a phone whose component doesn't give text. */
     /** The document's source of now: another one once annotations were saved. */
     private val source: DocumentSource get() = opened()
 
+    /** False on a phone whose component doesn't give text. */
     val isPossible: Boolean get() = source.givesText
 
     var isOpen by mutableStateOf(false)

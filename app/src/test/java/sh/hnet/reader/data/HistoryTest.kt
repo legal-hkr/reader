@@ -405,4 +405,30 @@ class HistoryTest {
         history.rewritten("a", "c", isCopy = true)
         assertNull(dao.get("c"))
     }
+
+    @Test
+    fun aDocumentThatIsAgainWhatItWasKeepsTheBookmarksOfBoth() = runBlocking {
+        // A copy with annotations; then the original gets another bookmark, and the copy loses its annotations
+        open("a", "1", page = 3)
+        history.mark("a", 5, true)
+        history.rewritten("a", "b", isCopy = true)
+        open("b", "2", page = 3)
+        history.mark("a", 7, true)
+        history.rewritten("b", "a", isCopy = false)
+        assertEquals(listOf(5, 7), bookmarks("a"))
+        assertNull(dao.get("b"))
+        assertEquals(listOf("2"), listed())
+    }
+
+    @Test
+    fun aCopyKnownFromBeforeStaysInTheList() = runBlocking {
+        open("b", "2")
+        history.mark("b", 1, true)
+        open("a", "1")
+        history.mark("a", 5, true)
+        history.rewritten("a", "b", isCopy = true)
+        assertEquals(listOf("1", "2"), listed())
+        assertEquals(listOf(1, 5), bookmarks("b"))
+        assertEquals(listOf(5), bookmarks("a"))
+    }
 }

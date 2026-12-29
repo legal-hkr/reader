@@ -11,6 +11,7 @@ import sh.hnet.reader.Preferences
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.document.opensProtectedFiles
+import sh.hnet.reader.document.showsAnnotations
 import sh.hnet.reader.ui.components.Messages
 import sh.hnet.reader.ui.components.SettingsChoiceRow
 import sh.hnet.reader.ui.components.SettingsGroup
@@ -67,7 +68,8 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
                 SettingsSwitchRow(shapes, R.drawable.ic_volume_up, stringResource(R.string.label_volume_keys), keys, onCheckedChange = { messages.scope.launch { messages.attempt(app, R.string.error_setting_not_saved) { app.preferences.setVolumeKeys(it) } } }, supporting = stringResource(R.string.desc_volume_keys))
             }
         }
-        // The one place that says what is missing on an Android 14 without the newer component
-        if (!opensProtectedFiles) SettingsNote(stringResource(R.string.desc_old_component) + " " + stringResource(R.string.desc_old_component_text))
+        // The one place that says what is missing on a phone without the newest component
+        val missing = listOfNotNull(R.string.desc_old_component.takeIf { !opensProtectedFiles }, R.string.desc_old_component_text.takeIf { !opensProtectedFiles }, R.string.desc_no_annotations.takeIf { !showsAnnotations })
+        if (missing.isNotEmpty()) SettingsNote(missing.map { stringResource(it) }.joinToString(" "))
     }
 }

@@ -619,6 +619,12 @@ class DocumentAnnotations(private val document: DocumentState, private val texts
     /** Strokes of the highlighter that have ended, but wait for the words of their pages. Nothing else waits for them. */
     private val lifted = mutableStateListOf<Marking>()
 
+    /** A finger draws, marks, erases or moves something now. */
+    val isStroking: Boolean get() = stroke != null
+
+    /** The highlighter is or was on this page, and its words aren't read yet: without them the stroke would come to nothing. */
+    fun waitsFor(page: Int): Boolean = lifted.any { it.page == page } || (stroke as? Marking)?.page == page
+
     /** What there will be if the strokes under way end where they are. */
     private val withStroke by derivedStateOf { (lifted + listOfNotNull(stroke)).fold(edits) { edits, it -> it.on(edits) } }
 

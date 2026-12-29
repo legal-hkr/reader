@@ -49,7 +49,7 @@
 
     <!-- Passwords, errors, More and Details (stage 1b) -->
     <string name="title_password">Enter the password</string>
-    <string name="msg_password">The file <b>%1$s</b> is password-protected.</string>
+    <string name="msg_password"><![CDATA[The file <b>%1$s</b> is password-protected.]]></string>
     <string name="hint_password">Password</string>
     <string name="content_description_show_password">Show password</string>
     <string name="content_description_hide_password">Hide password</string>
@@ -270,4 +270,8 @@
     <string name="content_description_text_small">Small text</string>
     <string name="content_description_text_medium">Medium text</string>
     <string name="content_description_text_large">Large text</string>
+
+    <!-- The review before v0.1.0 -->
+    <string name="error_open_elsewhere_failed">Couldn’t open the file in another app.</string>
+    <string name="desc_no_annotations">Annotations need a newer version of the system component for documents.</string>
 </resources>

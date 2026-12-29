@@ -2,6 +2,7 @@ package sh.hnet.reader
 
 import android.content.Context
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences as Stored
 import androidx.datastore.preferences.core.Preferences.Key
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -108,37 +109,22 @@ class Preferences(private val context: Context) {
         context.settings.edit { it[key] = on }
     }
 
-    /** Restore defaults (Settings › Reset): every setting of this store back to its default. */
-    suspend fun restoreDefaults() = context.settings.edit { it.clear() }
+    /** Restore defaults (Settings › Reset): every setting of this store back to its default. Only a history that is off stays off: nobody's documents begin to be remembered by the way. */
+    suspend fun restoreDefaults() = context.settings.edit { it.clearSettings() }
 
     /** For a backup; throws when the settings can't be read, rather than giving the defaults for them. */
-    suspend fun snapshot(): BackupSettings = context.settings.data.first().let { BackupSettings(singlePage = it[SINGLE_PAGE] ?: false, darkPages = it[DARK_PAGES] ?: false, volumeKeys = it[VOLUME_KEYS] ?: false, screenOn = it[SCREEN_ON] ?: true, screenOnMinutes = it.minutes, highlighter = HighlighterInk.named(it[HIGHLIGHTER]).id, pen = PenInk.named(it[PEN]).id, penWidth = PenWidth.named(it[PEN_WIDTH]).id, textInk = it.textLook.ink, textSize = it.textLook.size.id, textBackground = it.textLook.hasBackground, history = it[HISTORY] ?: true) }
+    suspend fun snapshot(): BackupSettings = context.settings.data.first().toBackup()
 
     /** A backup's settings in place of these; one it doesn't have goes back to its default. The history switch is the caller's. */
     suspend fun replace(settings: BackupSettings) {
-        context.settings.edit { stored ->
-            val history = stored[HISTORY]
-            stored.clear()
-            history?.let { stored[HISTORY] = it }
-            settings.singlePage?.let { stored[SINGLE_PAGE] = it }
-            settings.darkPages?.let { stored[DARK_PAGES] = it }
-            settings.volumeKeys?.let { stored[VOLUME_KEYS] = it }
-            settings.screenOn?.let { stored[SCREEN_ON] = it }
-            settings.screenOnMinutes?.let { stored[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
-            settings.highlighter?.let { stored[HIGHLIGHTER] = HighlighterInk.named(it).id }
-            settings.pen?.let { stored[PEN] = PenInk.named(it).id }
-            settings.penWidth?.let { stored[PEN_WIDTH] = PenWidth.named(it).id }
-            settings.textInk?.let { stored[TEXT_INK] = TextLook.of(it, null, null).ink }
-            settings.textSize?.let { stored[TEXT_SIZE] = TextSize.named(it).id }
-            settings.textBackground?.let { stored[TEXT_BACKGROUND] = it }
-        }
+        context.settings.edit { it.takeOver(settings) }
     }
 
     companion object {
         const val SCREEN_ON_MINUTES = 10
         val SCREEN_ON_RANGE = 1..15
 
-        private val HISTORY = booleanPreferencesKey("history")
+        internal val HISTORY = booleanPreferencesKey("history")
         private val DARK_PAGES = booleanPreferencesKey("dark_pages")
         private val SINGLE_PAGE = booleanPreferencesKey("single_page")
         private val VOLUME_KEYS = booleanPreferencesKey("volume_keys")
@@ -153,5 +139,43 @@ class Preferences(private val context: Context) {
 
         private val Stored.textLook: TextLook get() = TextLook.of(this[TEXT_INK], this[TEXT_SIZE], this[TEXT_BACKGROUND])
         private val Stored.minutes: Int get() = (this[SCREEN_ON_TIME] ?: SCREEN_ON_MINUTES).coerceIn(SCREEN_ON_RANGE)
+
+        internal fun Stored.toBackup() = BackupSettings(
+            singlePage = this[SINGLE_PAGE] ?: false,
+            darkPages = this[DARK_PAGES] ?: false,
+            volumeKeys = this[VOLUME_KEYS] ?: false,
+            screenOn = this[SCREEN_ON] ?: true,
+            screenOnMinutes = minutes,
+            highlighter = HighlighterInk.named(this[HIGHLIGHTER]).id,
+            pen = PenInk.named(this[PEN]).id,
+            penWidth = PenWidth.named(this[PEN_WIDTH]).id,
+            textInk = textLook.ink,
+            textSize = textLook.size.id,
+            textBackground = textLook.hasBackground,
+            history = this[HISTORY] ?: true,
+        )
+
+        internal fun MutablePreferences.takeOver(settings: BackupSettings) {
+            val history = this[HISTORY]
+            clear()
+            history?.let { this[HISTORY] = it }
+            settings.singlePage?.let { this[SINGLE_PAGE] = it }
+            settings.darkPages?.let { this[DARK_PAGES] = it }
+            settings.volumeKeys?.let { this[VOLUME_KEYS] = it }
+            settings.screenOn?.let { this[SCREEN_ON] = it }
+            settings.screenOnMinutes?.let { this[SCREEN_ON_TIME] = it.coerceIn(SCREEN_ON_RANGE) }
+            settings.highlighter?.let { this[HIGHLIGHTER] = HighlighterInk.named(it).id }
+            settings.pen?.let { this[PEN] = PenInk.named(it).id }
+            settings.penWidth?.let { this[PEN_WIDTH] = PenWidth.named(it).id }
+            settings.textInk?.let { this[TEXT_INK] = TextLook.of(it, null, null).ink }
+            settings.textSize?.let { this[TEXT_SIZE] = TextSize.named(it).id }
+            settings.textBackground?.let { this[TEXT_BACKGROUND] = it }
+        }
+
+        internal fun MutablePreferences.clearSettings() {
+            val isHistoryOff = this[HISTORY] == false
+            clear()
+            if (isHistoryOff) this[HISTORY] = false
+        }
     }
 }

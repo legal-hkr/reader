@@ -20,7 +20,7 @@ import sh.hnet.reader.ui.reading.ReaderActivity
 import sh.hnet.reader.ui.reading.describe
 
 /** Takes something out of the history at once and offers Undo. The access to the files is given back when the snackbar has gone (SPEC §6.1.2). */
-private fun Messages.withUndo(app: ReaderApplication, message: String, take: suspend () -> Removed, putBack: suspend (Removed) -> Unit) = scope.launch {
+private fun Messages.withUndo(app: ReaderApplication, message: String, take: suspend () -> Removed, forget: suspend (Removed) -> Unit, putBack: suspend (Removed) -> Unit) = scope.launch {
     // Neither this nor what follows is left half way when the screen goes
     val removal = app.appScope.async { take() }
     var undone = false
@@ -34,17 +34,17 @@ private fun Messages.withUndo(app: ReaderApplication, message: String, take: sus
     } finally {
         app.appScope.launch {
             val removed = runCatching { removal.await() }.getOrNull() ?: return@launch
-            if (undone) putBack(removed) else app.history.forget(removed)
+            if (undone) putBack(removed) else forget(removed)
         }
     }
 }
 
-fun Messages.removeWithUndo(app: ReaderApplication, fingerprint: String) = withUndo(app, app.getString(R.string.msg_removed_from_history), { app.history.remove(fingerprint) }) { app.history.undo(it) }
+fun Messages.removeWithUndo(app: ReaderApplication, fingerprint: String) = withUndo(app, app.getString(R.string.msg_removed_from_history), { app.history.remove(fingerprint) }, app.history::forget) { app.history.undo(it) }
 
 fun Messages.turnOffWithUndo(app: ReaderApplication) = withUndo(app, app.getString(R.string.msg_history_turned_off), {
     app.previews.clear()
     app.history.turnOff()
-}) {
+}, app::forgetAll) {
     attempt(app, R.string.error_history) {
         app.history.turnOn()
         app.history.undo(it)
@@ -73,7 +73,11 @@ fun ClearHistoryDialog(app: ReaderApplication, messages: Messages, count: Int, o
         onConfirm = {
             onDismiss()
             app.previews.clear()
-            messages.scope.launch { messages.attempt(app, R.string.error_history) { app.history.clear() } }
+            messages.scope.launch { messages.attempt(app, R.string.error_history) {
+                    app.history.clear()
+                    app.files.dropCopies()
+                }
+            }
         },
         onDismiss = onDismiss,
     )

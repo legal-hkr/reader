@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -80,6 +81,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import sh.hnet.reader.annotations.Annotation
 import sh.hnet.reader.annotations.AnnotationKey
@@ -183,10 +185,13 @@ fun DocumentView(state: DocumentState, isOnePage: Boolean, colors: PageColors, r
 
     // A new picture fades in: frames are drawn until the last one is opaque
     var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(state, state.drawn) {
-        val end = System.nanoTime() + CROSSFADE_NANOS
-        while (withFrameNanos { it } < end) tick++
-        tick++
+    LaunchedEffect(state) {
+        // Not read while composing: with every piece drawn the whole view would be composed again
+        snapshotFlow { state.drawn }.collectLatest {
+            val end = System.nanoTime() + CROSSFADE_NANOS
+            while (withFrameNanos { it } < end) tick++
+            tick++
+        }
     }
 
     // Around both, so that the page can be moved by the text being typed too

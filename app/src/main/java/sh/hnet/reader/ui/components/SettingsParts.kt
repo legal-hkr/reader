@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -18,9 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
@@ -78,10 +74,6 @@ fun SettingsPage(
     title: String,
     onBack: (() -> Unit)?,
     subtitle: String? = null,
-    /** False when the page is drawn inside something that already took the status bar's inset. */
-    topInsets: Boolean = true,
-    /** Stays under the top bar while the content scrolls. */
-    pinned: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scrollBehavior = if (onBack == null) TopAppBarDefaults.exitUntilCollapsedScrollBehavior() else TopAppBarDefaults.pinnedScrollBehavior()
@@ -102,11 +94,9 @@ fun SettingsPage(
                     }
                 },
                 navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
-                windowInsets = if (topInsets) TopAppBarDefaults.windowInsets else WindowInsets(0),
                 scrollBehavior = scrollBehavior,
             )
         }
-        pinned?.invoke()
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -120,35 +110,6 @@ fun SettingsPage(
     }
 }
 
-/**
- * A settings page whose content is a lazy list, for rows that reorder by dragging (the drag
- * component works on a LazyListState). Same bar and padding as [SettingsPage]; the caller spaces
- * its groups ([SETTINGS_GROUP_GAP] between groups, [SETTINGS_ROW_GAP] between a group's rows).
- */
-@Composable
-fun LazySettingsPage(
-    title: String,
-    onBack: () -> Unit,
-    state: LazyListState,
-    content: LazyListScope.() -> Unit,
-) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(title, maxLines = 1, modifier = Modifier.semantics { heading() }) },
-            navigationIcon = { TooltipIconButton(R.drawable.ic_arrow_back, stringResource(R.string.content_description_back), onBack) },
-            scrollBehavior = scrollBehavior,
-        )
-        LazyColumn(
-            state = state,
-            modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
-            content = content,
-        )
-    }
-}
-
-val SETTINGS_GROUP_GAP = 16.dp
 val SETTINGS_ROW_GAP = 2.dp
 
 /** A group's header, as [SettingsGroup] draws it, for a group laid out row by row in a lazy list. */

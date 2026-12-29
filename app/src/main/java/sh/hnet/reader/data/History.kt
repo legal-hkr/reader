@@ -93,11 +93,14 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
         write(documents.get(fingerprint)?.at(place, current, time) ?: DocumentRecord.of(fingerprint, place, current, time), null)
     }
 
-    /** The app has written the document anew ([from] is what it was, [to] what it is): what is remembered goes on with it. Into a copy it goes along, and the document it was made from keeps its own. */
+    /** The app has written the document anew ([from] is what it was, [to] what it is): what is remembered goes on with it. Into a copy it goes along, and the document it was made from keeps its own. What it is now may be known from before, when the annotations were taken off again: then the bookmarks of both stay. */
     suspend fun rewritten(from: String, to: String, isCopy: Boolean) = change {
         val record = documents.get(from) ?: return@change
         if (from == to || !isOn()) return@change
-        if (isCopy) write(record.copy(fingerprint = to, address = null, name = null, openedAt = 0), null) else write(record.copy(fingerprint = to), record)
+        val known = documents.get(to)
+        val joined = record.copy(fingerprint = to).withBookmarks(record.bookmarked + known?.bookmarked.orEmpty())
+        // The copy is written down as opened after this, and takes its entry then
+        if (isCopy) write(joined.copy(address = known?.address, name = known?.name, openedAt = known?.openedAt ?: 0), null) else write(joined, record)
     }
 
     /** Writes down whether the pages of a document are dark and shown one at a time, whatever Settings say, null where they decide again; and how they are cropped. */
@@ -190,8 +193,9 @@ class History(private val database: () -> DocumentDao, private val grants: FileG
     }
 
     private companion object {
-        /** The oldest go silently (SPEC §4.4); the system allows 512 kept accesses. */
         const val RETRY_MILLIS = 1_000L
+
+        /** The oldest go silently (SPEC §4.4); the system allows 512 kept accesses. */
         const val MOST_LISTED = 200
         const val MOST = 1000
     }
