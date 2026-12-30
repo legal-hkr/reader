@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Nothing but the measuring: none of the app's own screens -->
+    <application
+        android:label="DjVu – pomiar"
+        tools:ignore="HardcodedText"
+        tools:replace="android:label">
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <activity android:name=".ui.reading.ReaderActivity" tools:node="remove" />
+        <activity android:name=".ui.reading.OpenSharedActivity" tools:node="remove" />
+        <activity
+            android:name=".MeasureActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>
