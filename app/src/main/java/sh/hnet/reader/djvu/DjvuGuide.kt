@@ -123,12 +123,14 @@ class DjvuGuide(private val file: DjvuFile) {
     /** Those of a page and of what it shares with others, read as one text. */
     private fun annotations(content: DjvuFile.Content): List<Annotation.Listed> {
         val whole = ByteArrayOutputStream()
+        var failed = 0
         for (chunk in content.all()) {
-            if (chunk.id != "ANTa" && chunk.id != "ANTz" || whole.size() > MOST_BYTES) continue
+            if (chunk.id != "ANTa" && chunk.id != "ANTz" || whole.size() > MOST_BYTES || failed >= MOST_FAILED) continue
             try {
                 whole.write(file.bytes(chunk).let { if (chunk.id == "ANTz") Bzz.unpack(it, most = MOST_BYTES) else it })
             } catch (_: DjvuFormatException) {
-                // The others may still be read
+                // The others may still be read. Some take long to fail
+                failed++
             }
             whole.write('\n'.code)
         }
@@ -137,6 +139,7 @@ class DjvuGuide(private val file: DjvuFile) {
 
     private companion object {
         const val MOST_BYTES = 8 shl 20
+        const val MOST_FAILED = 8
         const val MOST_LINKS = 5_000
 
         /** The highest level of an entry of the contents. */

@@ -64,6 +64,12 @@ class DjvuGuideTest {
         assertEquals(listOf("C:\\dir\\new", "say \"no\""), texts("""(x "C:\dir\new" "say \"no\"")"""))
     }
 
+    /** Two hundred parts, each of which takes long to turn out too large. */
+    @Test(timeout = 30_000)
+    fun annotationsMadeToNeverEndAreGivenUp() {
+        assertEquals(0, guide("endless-annotations").links(0).size)
+    }
+
     @Test
     fun damagedAnnotationsLeaveWhatCanBeRead() {
         val link = "(maparea \"#1\" \"\" (rect 0 0 10 10))"

@@ -62,8 +62,10 @@ class DecodedPagesTest {
         assertArrayEquals(whole, pages.painted(1))
         assertEquals(2, asked)
         assertEquals(setOf(1), pages.held)
-        // With no others to take it from, the page is shown without that part
+        // With no others to take it from, the app is asked for some first; then the page is shown without that part
         val alone = DecodedPages(PageDecoder(file) { throw OutOfMemoryError() }, 1L shl 20)
+        assertThrows(OutOfMemoryError::class.java) { alone.painted(1) }
+        assertTrue(alone.held.isEmpty())
         assertFalse(whole.contentEquals(alone.painted(1)))
         assertEquals(setOf(1), alone.held)
     }

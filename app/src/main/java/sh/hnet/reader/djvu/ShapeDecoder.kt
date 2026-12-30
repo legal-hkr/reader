@@ -4,9 +4,18 @@ package sh.hnet.reader.djvu
  * Reads shapes packed as JB2 (specification, appendix 2): each letter once, the next ones like it as differences or copies. The same for a page and for a dictionary several pages share.
  *
  * @param version Of the program that made the page: the first ones placed copies otherwise
+ * @param effort What was done already; the same one for dictionaries that build on each other
  * @param shared The shapes of the dictionary the page builds on; asked for only when the page names one
  */
-internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_VALUE, private val shared: () -> List<Model>) {
+internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_VALUE, private val effort: Effort = Effort(), private val shared: () -> List<Model>) {
+    /** The area of all shapes read, the memory they take, and how many records there were: against files made to never end. */
+    class Effort {
+        var read = 0L
+        var held = 0L
+        var records = 0
+    }
+
+
     private val coder = ZpDecoder(data)
     private val numbers = NumberDecoder(coder)
 
@@ -24,11 +33,11 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
     private var inherited = false
     private val blits = ArrayList<Blit>()
 
-    /** The area of all shapes put down and of all shapes read, the memory they take, and how many records there were: against files made to never end. */
+    /** The area of all shapes put down. */
     private var painted = 0L
-    private var read = 0L
-    private var held = 0L
-    private var records = 0
+
+    /** Only a page's own size gives it more room; a dictionary may claim any. */
+    private var isPage = false
 
     // The specification counts places from the page's bottom left corner, from 1 on
     private var lineLeft = 0
@@ -40,6 +49,7 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
     private var turn = 0
 
     fun mask(): Mask {
+        isPage = true
         readAll()
         if (!started) throw DjvuFormatException("Shapes without a page")
         return Mask(width, height, if (width == 0 || height == 0) emptyList() else blits)
@@ -62,7 +72,7 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
 
     /** Returns whether there is more. */
     private fun readRecord(): Boolean {
-        if (++records > MOST_RECORDS) throw DjvuFormatException("Too many shapes")
+        if (++effort.records > MOST_RECORDS) throw DjvuFormatException("Too many shapes")
         val type = numbers.read(Number.RECORD, 0, END)
         if (!started && type != START && type != DICTIONARY_OR_RESET && type != COMMENT) throw DjvuFormatException("Shapes without a beginning")
         when (type) {
@@ -130,6 +140,7 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
     }
 
     private fun paint(shape: Shape, left: Int, top: Int) {
+        if (!isPage) return
         painted += shape.width.toLong() * shape.height
         if (painted > maxOf(LEAST, 8L * width * height)) throw DjvuFormatException("Too much on one page")
         blits += Blit(shape, left, top)
@@ -167,8 +178,8 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
     private fun readShape(wide: Int, high: Int, model: Shape? = null): Shape {
         if (wide !in 0..MOST || high !in 0..MOST) throw DjvuFormatException("A shape of $wide × $high")
         spend(wide.toLong() * high)
-        held += Shape.bytes(wide, high)
-        if (held > MOST_HELD) throw DjvuFormatException("Too many shapes to keep")
+        effort.held += Shape.bytes(wide, high)
+        if (effort.held > MOST_HELD) throw DjvuFormatException("Too many shapes to keep")
         val shape = Shape(wide, high)
         if (shape.bits.isEmpty()) return shape
         // A row with two empty pixels before it and three after
@@ -189,8 +200,8 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
 
     /** Counts the [pixels] still to be read. */
     private fun spend(pixels: Long) {
-        read += pixels
-        if (read > maxOf(LEAST, 2L * width * height)) throw DjvuFormatException("Too much to read for one page")
+        effort.read += pixels
+        if (effort.read > maxOf(LEAST, if (isPage) 2L * width * height else 0)) throw DjvuFormatException("Too much to read for one page")
     }
 
     private fun readRow(above2: ByteArray, above: ByteArray, row: ByteArray, wide: Int) {
@@ -295,6 +306,8 @@ internal class ShapeDecoder(data: ByteArray, private val version: Int = Int.MAX_
 
 /** A shape without its empty edges. */
 private fun trimmed(shape: Shape): Shape {
+    // It may still claim to be as high as can be
+    if (shape.bits.isEmpty()) return Shape(0, 0)
     var left = shape.width
     var right = -1
     var top = -1

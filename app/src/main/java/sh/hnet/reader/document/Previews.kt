@@ -149,15 +149,22 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     /** Seen in the same size as the page view sees it, so that both find the same photos. */
     private fun lookOf(source: DocumentSource, page: Int, pictures: List<PageBox>): PageLook {
         if (pictures.isEmpty()) return PageLook.PLAIN
-        val size = source.size(page)
+        val size = sizeOf(source, page)
         val height = (size.height.toDouble() / size.width * LOOK_WIDTH).roundToInt().coerceIn(1, LOOK_MOST_HEIGHT)
         val soft = paper(LOOK_WIDTH, height)
-        source.draw(page, soft, LOOK_WIDTH, height, 0, 0)
-        return PageLook.of(soft.pixels(), pictures).also { soft.recycle() }
+        return try {
+            source.draw(page, soft, LOOK_WIDTH, height, 0, 0)
+            PageLook.of(soft.pixels(), pictures)
+        } catch (_: Exception) {
+            // Blank in the picture too
+            PageLook.PLAIN
+        } finally {
+            soft.recycle()
+        }
     }
 
     private fun firstPage(source: DocumentSource, size: PreviewSize.FirstPage): Bitmap {
-        val page = source.size(0)
+        val page = sizeOf(source, 0)
         val scale = min(size.width.toDouble() / page.width, size.height.toDouble() / page.height)
         val width = (page.width * scale).roundToInt().coerceAtLeast(1)
         val height = (page.height * scale).roundToInt().coerceAtLeast(1)
@@ -167,24 +174,37 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     /** The gaps between pages stay see-through. */
     private suspend fun SequenceScope<Preview?>.window(source: DocumentSource, size: PreviewSize.Window, place: Place): Preview.Drawn {
         val heights = HashMap<Int, Int>()
-        fun heightOf(page: Int): Int = heights.getOrPut(page) { source.size(page).let { (it.height.toDouble() / it.width * size.width).roundToInt().coerceAtLeast(1) } }
+        fun heightOf(page: Int): Int = heights.getOrPut(page) { sizeOf(source, page).let { (it.height.toDouble() / it.width * size.width).roundToInt().coerceAtLeast(1) } }
 
         val strips = PageWindow.strips(size.height, size.gap, place, source.pageCount, ::heightOf) { page, y ->
-            val scale = size.width.toDouble() / source.size(page).width
+            val scale = size.width.toDouble() / sizeOf(source, page).width
             (PageWindow.lineStart(linesOf(source, page), y / scale, size.margin / scale) * scale).roundToInt()
         }
         val whole = createBitmap(size.width, size.height)
         val canvas = Canvas(whole)
+        var problem: Exception? = null
+        var blanks = 0
         for (strip in strips) {
-            // As sharp as the page itself: the card is nearly as wide as the screen
-            while (source.refine(strip.page)) yield(null)
-            val part = part(source, strip, size.width)
+            val part = try {
+                // As sharp as the page itself: the card is nearly as wide as the screen
+                while (source.refine(strip.page)) yield(null)
+                part(source, strip, size.width)
+            } catch (e: Exception) {
+                // One damaged page doesn't take the others with it
+                problem = e
+                blanks++
+                paper(size.width, strip.height)
+            }
             canvas.drawBitmap(part, 0f, strip.at.toFloat(), null)
             part.recycle()
         }
+        problem?.let { if (blanks == strips.size) throw it }
         val parts = strips.map { Preview.Part(it.page, it.at, it.at + it.height, it.at - it.top, it.pageHeight, null) }
         return Preview.Drawn(whole.asImageBitmap(), parts, strips.firstOrNull()?.let { PagePoint(it.page, it.top.toDouble() / it.pageHeight) })
     }
+
+    /** A page that doesn't say its size gets A4's, as in the page view. */
+    private fun sizeOf(source: DocumentSource, page: Int): PageSize = source.size(page).takeIf { it.width > 0 && it.height > 0 } ?: PageSize(595, 842)
 
     /** A picture that cuts a line is better than none. */
     private fun linesOf(source: DocumentSource, page: Int): List<Box> = try {

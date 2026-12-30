@@ -43,6 +43,7 @@ class ExtractTest {
     @Test
     fun aLinesEndInAScriptWithoutSpacesIsNothing() {
         assertEquals("文章を[読む]ときの本", show(Extract.of("文\r\n章を\n", false, "読む\nときの\r\n本", false, "読む")))
+        assertEquals("第1[章]です", show(Extract.of("第1\n", false, "章です", false, "章")))
         assertEquals("本 [PDF] 本", show(Extract.of("本\n", false, "PDF\n本", false, "pdf")))
     }
 

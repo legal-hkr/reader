@@ -196,8 +196,22 @@ class DjvuTest {
         })
         PageDecoder(file) { null }.decode(0)
         assertTrue("$asked", asked < 20_000)
+        // Dictionaries that build on each other, shapes without a width, a dot on the whole page a million times
+        decode("chain")
+        decode("flat")
+        val copies = decode("million-copies")
+        paint(copies, 270, 350, 270, 350)
+        paint(copies, 768, 768, 2550, 3300)
         // A comment on a large page isn't one of them
         assertEquals(2, decode("comment").mask!!.blits.size)
+    }
+
+    @Test
+    fun sharedShapesMayBeAskedForByTheirName() {
+        val expected = decode("shared-by-identifier").mask!!.blits.single().shape
+        val shape = decode("shared-by-name").mask!!.blits.single().shape
+        assertEquals(expected.width to expected.height, shape.width to shape.height)
+        assertArrayEquals(expected.bits, shape.bits)
     }
 
     @Test

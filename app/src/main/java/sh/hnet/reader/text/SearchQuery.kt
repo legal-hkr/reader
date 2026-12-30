@@ -31,7 +31,7 @@ class SearchQuery private constructor(val text: String) {
     /** In the order of the page; of two matches that share letters the first one stays. */
     private fun merged(found: List<Found>): List<Found> {
         val kept = ArrayList<Found>()
-        for (one in found.sortedBy { it.start }) if (kept.isEmpty() || one.start >= kept.last().start + text.length) kept += one
+        for (one in found.sortedBy { it.start }) if (kept.isEmpty() || one.start >= (kept.last().end ?: (kept.last().start + text.length))) kept += one
         return kept
     }
 

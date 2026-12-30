@@ -162,6 +162,9 @@ class PagePainter {
         private var wide = 0
         private var high = 0
         private var hasColors = false
+
+        /** How many shown pixels the shapes have taken beyond a few for each of their runs. */
+        private var work = 0L
         private var covered = IntArray(0)
         private var reds = IntArray(0)
         private var greens = IntArray(0)
@@ -171,6 +174,8 @@ class PagePainter {
             this.wide = wide
             this.high = high
             hasColors = palette != null
+            work = 0
+            val mostWork = maxOf(LEAST_WORK, MOST_LAYERS * wide * high)
             covered = covered.atLeast(wide * high)
             covered.fill(0, 0, wide * high)
             if (hasColors) {
@@ -195,6 +200,8 @@ class PagePainter {
                 val from = maxOf(0, fromX - blit.left)
                 val until = minOf(shape.width, untilX - blit.left)
                 for (row in maxOf(0, fromY - blit.top) until minOf(shape.height, untilY - blit.top)) {
+                    // A few dots shown as large as the screen, one over another a million times: what is there has to do
+                    if (work > mostWork) return
                     val above = ((blit.top + row) * down).toInt() - top * 256
                     val below = ((blit.top + row + 1) * down).toInt() - top * 256
                     addRow(shape, row, from, until, blit.left, across, left * 256, above, below, color)
@@ -234,6 +241,8 @@ class PagePainter {
             if (a >= b) return
             var y = if (above < 0) 0 else above
             val end = if (below > high * 256) high * 256 else below
+            if (y >= end) return
+            work += maxOf(0L, ((b - 1 shr 8) - (a shr 8) + 1L) * ((end - 1 shr 8) - (y shr 8) + 1) - FREE)
             while (y < end) {
                 val row = y shr 8
                 val next = minOf(end, (row + 1) * 256)
@@ -284,6 +293,13 @@ class PagePainter {
 
     private companion object {
         const val WHITE = -1
+
+        /** Shown pixels each run of a shape takes at no cost, so that a page seen small never comes to the limit. */
+        const val FREE = 4
+
+        /** Shapes one over another all over the picture; a small one may have more. */
+        const val MOST_LAYERS = 256L
+        const val LEAST_WORK = 20_000_000L
 
         /** This array, or a larger one when it is too small; what it holds is lost then. */
         fun IntArray.atLeast(size: Int): IntArray = if (this.size >= size) this else IntArray(size)

@@ -132,6 +132,41 @@ class TextLayerTest {
     }
 
     @Test
+    fun aDateInJapaneseHasNoSpaces() {
+        val words = listOf("2026", "年", "12", "月", "a")
+        val line = words.joinToString("")
+        val zones = words.mapIndexed { at, word -> listOf(6, if (at == 0) 0 else 2, 0, 10, 20, 0, word.toByteArray().size) }
+        val page = page(text(line, listOf(1, 0, 0, 100, 60, 0, line.toByteArray().size, 1), listOf(5, 0, 10, 80, 20, 0, line.toByteArray().size, words.size), *zones.toTypedArray()))
+        assertEquals("2026年12月 a", checkNotNull(TextLayer.read(page, 0)).text(0, 100))
+    }
+
+    @Test
+    fun aWordWrittenDownThePageIsDividedFromTheTop() {
+        val layer = checkNotNull(TextLayer.read(page(text("日本語版", listOf(1, 0, 0, 100, 60, 0, 12, 1), listOf(6, 0, 0, 10, 48, 0, 12))), 0))
+        val whole = layer.words.single().box
+        val half = layer.find("日本").single().boxes.single()
+        assertEquals(Box(whole.left, whole.top, whole.right, whole.top + whole.height / 2), half)
+    }
+
+    @Test
+    fun lettersWithoutWordsKeepTheSpacesOfTheText() {
+        val page = page(text("ab cd", listOf(1, 0, 0, 100, 60, 0, 5, 1), listOf(5, 0, 0, 80, 20, 0, 5, 4), listOf(7, 0, 0, 10, 20, 0, 1), listOf(7, 0, 0, 10, 20, 0, 1), listOf(7, 5, 0, 10, 20, 1, 1), listOf(7, 0, 0, 10, 20, 0, 1)))
+        assertEquals("ab cd", checkNotNull(TextLayer.read(page, 0)).text(0, 100))
+    }
+
+    @Test(timeout = 30_000)
+    fun textsMadeToNeverEndAreRead() {
+        // Accents without an end, in an order that has to be put right
+        val accents = "e" + (String(Character.toChars(0x301)) + String(Character.toChars(0x316))).repeat(90_000)
+        assertEquals(1, checkNotNull(TextLayer.read(page(text(accents)), 0)).words.size)
+        // Letters far from each other in the text, there and back
+        val count = 200_000
+        val zones = Array(count) { listOf(7, 0, 0, 1, 1, if (it == 0) 0 else if (it % 2 == 1) 32_000 else -32_002, 1) }
+        val far = page(text("a".repeat(32_100), listOf(1, 0, 0, 100, 60, 0, 32_100, 1), listOf(5, 0, 0, 100, 60, 0, 32_100, count), *zones))
+        assertEquals(1, checkNotNull(TextLayer.read(far, 0)).words.size)
+    }
+
+    @Test
     fun aPageWithoutTextHasNone() {
         assertNull(TextLayer.read(page(), 0))
         assertNull(TextLayer.read(page(text("")), 0))

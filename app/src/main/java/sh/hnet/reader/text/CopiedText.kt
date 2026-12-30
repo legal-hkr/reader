@@ -33,7 +33,12 @@ private val SOFT_HYPHEN = 0xAD.toChar().toString()
 /** Chinese and Japanese are written without spaces between words. */
 fun isWithoutSpaces(text: String): Boolean = text.codePoints().anyMatch(::isWithoutSpaces)
 
-fun isWithoutSpaces(sign: Int): Boolean = Character.UnicodeScript.of(sign).let { it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA }
+/** Also their punctuation, the long vowel mark and the wide forms of other signs, which belong to no script. */
+fun isWithoutSpaces(sign: Int): Boolean = sign in 0x3001..0x303F || sign in 0x30A0..0x30FF || sign in 0xFF01..0xFF9F || sign in 0xFFE0..0xFFE6 ||
+    Character.UnicodeScript.of(sign).let { it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA }
+
+/** Whether nothing stands between two signs that a file has apart: both are written without spaces, or one of them is and the other is a digit, as in a date. */
+fun areTogether(one: Int, other: Int): Boolean = if (isWithoutSpaces(one)) isWithoutSpaces(other) || Character.isDigit(other) else Character.isDigit(one) && isWithoutSpaces(other)
 
 private fun StringBuilder.endsWithHyphen(): Boolean = length > 1 && last() == '-' && this[length - 2].isLetter()
 

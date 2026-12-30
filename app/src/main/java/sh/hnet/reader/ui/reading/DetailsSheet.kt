@@ -5,7 +5,6 @@ package sh.hnet.reader.ui.reading
 import android.content.ClipData
 import android.content.Context
 import android.content.res.Configuration
-import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +46,7 @@ import sh.hnet.reader.R
 import sh.hnet.reader.ui.components.appLocale
 import sh.hnet.reader.ui.components.formatCount
 import sh.hnet.reader.ui.components.formatMoment
+import sh.hnet.reader.ui.components.formatSize
 import sh.hnet.reader.ui.components.groupShapes
 
 /** What is known about the document (SPEC §6.11), as Gallery's Info: rows to read, a long press copies one. */
@@ -97,7 +97,7 @@ private fun rows(details: DocumentDetails): List<Pair<String, String>> {
         stringResource(R.string.label_title) to details.info.title,
         stringResource(R.string.label_author) to details.info.author,
         stringResource(R.string.label_page_count) to (details.paper?.let { stringResource(R.string.value_page_count, count, it.joinToString(stringResource(R.string.separator_parts))) } ?: count),
-        stringResource(R.string.label_size) to Formatter.formatFileSize(context, details.size),
+        stringResource(R.string.label_size) to formatSize(details.size),
         stringResource(R.string.label_created) to details.info.created?.let { dayAndTime(it, context, locale) },
         stringResource(R.string.label_changed) to details.info.modified?.let { dayAndTime(it, context, locale) },
         stringResource(R.string.label_opened_from) to details.openedFrom,

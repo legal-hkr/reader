@@ -12,8 +12,10 @@ import sh.hnet.reader.document.DocumentFormat
 /** What another app is asked to do with the document. */
 enum class DocumentAction { SHARE, OPEN }
 
-/** Whether any app but this one opens documents of this [format] (the manifest's queries let the app see them). */
-fun Context.hasOtherReaders(format: DocumentFormat): Boolean = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW).setDataAndType("content://".toUri(), format.type), 0).any { it.activityInfo.packageName != packageName }
+/** Whether any app but this one opens documents of this [format] (the manifest's queries let the app see them). A DjVu counts as a picture, but an app for any pictures can't show it. */
+fun Context.hasOtherReaders(format: DocumentFormat): Boolean = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW).setDataAndType("content://".toUri(), format.type), PackageManager.GET_RESOLVED_FILTER).any { app ->
+    app.activityInfo.packageName != packageName && (format != DocumentFormat.DJVU || app.filter?.typesIterator()?.asSequence()?.all { it == "image" || it == "image/*" } != true)
+}
 
 /** Hands the document of this [format] at [uri] to the app the user chooses, with the right to read it. Throws a [SecurityException] when that right can't be passed on. */
 fun Context.hand(uri: Uri, format: DocumentFormat, action: DocumentAction) {

@@ -81,6 +81,7 @@ import sh.hnet.reader.ui.components.GridFastScroller
 import sh.hnet.reader.ui.components.SETTINGS_ROW_GAP
 import sh.hnet.reader.ui.components.SwipeToRemove
 import sh.hnet.reader.ui.components.TooltipIconButton
+import sh.hnet.reader.ui.components.appLocale
 import sh.hnet.reader.ui.components.groupShapes
 import sh.hnet.reader.ui.components.reportFailure
 import sh.hnet.reader.ui.components.say
@@ -271,7 +272,8 @@ private fun PagesGrid(document: DocumentState, colors: PageColors, bookmarks: Se
         }
         val pages = document.pageCount
         val label = stringResource(R.string.label_number_of)
-        GridFastScroller(grid, pages, { label.format(it + 1, pages) }, Modifier.align(Alignment.TopEnd))
+        val locale = appLocale()
+        GridFastScroller(grid, pages, { label.format(locale, it + 1, pages) }, Modifier.align(Alignment.TopEnd))
     }
 }
 

@@ -320,6 +320,9 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
     } catch (_: Exception) {
         // A damaged page, or the document was closed in the meantime
         null
+    } catch (_: OutOfMemoryError) {
+        engine.post(engine::makeRoom)
+        null
     }
 
     // On the engine's thread

@@ -11,6 +11,9 @@ class DecodedPages(private val decoder: PageDecoder, private val limit: Long) {
     /** By their numbers, the one needed last at the end. */
     private val pages = LinkedHashMap<Int, PageLayers>(8, 0.75f, true)
 
+    /** The page there was too little memory for the last time. */
+    private var lacking: Int? = null
+
     /** The pages in memory. */
     internal val held: Set<Int> get() = pages.keys.toSet()
 
@@ -60,11 +63,18 @@ class DecodedPages(private val decoder: PageDecoder, private val limit: Long) {
     }
 
     private fun decode(page: Int): PageLayers {
-        val layers = decoder.decode(page)
-        if (!layers.isShort || pages.isEmpty()) return layers
-        // Once more with the memory of the others
-        pages.clear()
-        return decoder.decode(page)
+        var layers = decoder.decode(page)
+        if (layers.isShort && pages.isNotEmpty()) {
+            // Once more with the memory of the others
+            pages.clear()
+            layers = decoder.decode(page)
+        }
+        if (!layers.isShort) lacking = null else if (lacking != page) {
+            // The app may have more to give back; only the next time a page without some part is better than none
+            lacking = page
+            throw OutOfMemoryError("No memory for all of page ${page + 1}")
+        }
+        return layers
     }
 
     /** Lets go of the pages not needed for the longest time. */

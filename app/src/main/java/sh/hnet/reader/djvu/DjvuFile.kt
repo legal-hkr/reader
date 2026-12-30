@@ -45,7 +45,12 @@ class DjvuFile private constructor(private val input: PdfInput, private val part
     }
 
     private val pages = parts.filter { it.isPage }
-    private val shared = parts.filterNot { it.isPage }.associateBy { it.label.identifier }
+
+    /** By what a page may ask for them: the identifier before a name, a name before a title. */
+    private val shared = buildMap {
+        val all = parts.filterNot { it.isPage }
+        for (called in listOf(Label::title, Label::name, Label::identifier)) for (part in all) called(part.label)?.let { put(it, part) }
+    }
 
     val pageCount: Int get() = pages.size
 

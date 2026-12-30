@@ -5,6 +5,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import sh.hnet.reader.text.Box
+import sh.hnet.reader.text.isWithoutSpaces
 
 /**
  * Reads the text of a page and the zones that say where it stands: the page, its columns, regions, paragraphs, lines, words and letters, as far as the program that made the file went. What isn't divided down to letters is divided evenly here. Of damaged zones those before the damage count.
@@ -96,7 +97,12 @@ internal class TextReader(private val bytes: ByteArray, private val info: DjvuIn
     private fun join(letters: List<Zone>, line: Zone?) {
         val signs = ArrayList<Int>()
         val boxes = ArrayList<Box>()
-        for (letter in letters) {
+        for ((place, letter) in letters.withIndex()) {
+            // Words the file has only in its text
+            if (place > 0 && letters[place - 1].until.let { it until min(letter.from, it + FEW) }.any { bytes.unsigned(HEAD + it) <= SPACE }) {
+                signs += SPACE
+                boxes += box(letter)
+            }
             // "fi" may be printed as one
             val own = signs(string(letter))
             signs += own.toList()
@@ -105,13 +111,26 @@ internal class TextReader(private val bytes: ByteArray, private val info: DjvuIn
         put(signs.toIntArray(), boxes, line, isNew = false)
     }
 
-    /** An equal part for each of [signs], from the right where they are written so. */
-    private fun Box.divided(signs: IntArray): List<Box> = List(signs.size) { Box(left + width * it / signs.size, top, left + width * (it + 1) / signs.size, bottom) }.let { if (signs.any(::isFromRight)) it.asReversed() else it }
+    /** An equal part for each of [signs], from the right where they are written so, and from the top where Chinese or Japanese is. */
+    private fun Box.divided(signs: IntArray): List<Box> = if (signs.size > 1 && height > width && signs.all(::isWithoutSpaces)) List(signs.size) { Box(left, top + height * it / signs.size, right, top + height * (it + 1) / signs.size) } else List(signs.size) { Box(left + width * it / signs.size, top, left + width * (it + 1) / signs.size, bottom) }.let { if (signs.any(::isFromRight)) it.asReversed() else it }
 
     private fun isFromRight(sign: Int): Boolean = Character.getDirectionality(sign).let { it == Character.DIRECTIONALITY_RIGHT_TO_LEFT || it == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC }
 
     /** One for each letter with its accents and for each space. Signs nobody prints are left out: some programs write them for letters they don't know. */
-    private fun signs(text: String): IntArray = Normalizer.normalize(text, Normalizer.Form.NFC).codePoints().map { if (Character.isWhitespace(it) || Character.isSpaceChar(it)) SPACE else it }.filter { !Character.isISOControl(it) }.toArray()
+    private fun signs(text: String): IntArray = Normalizer.normalize(withFewMarks(text), Normalizer.Form.NFC).codePoints().map { if (Character.isWhitespace(it) || Character.isSpaceChar(it)) SPACE else it }.filter { !Character.isISOControl(it) }.toArray()
+
+    /** Without what no letter has: putting a long row of marks in order takes minutes. */
+    private fun withFewMarks(text: String): String {
+        var marks = 0
+        fun isTooMany(sign: Int): Boolean {
+            marks = if (Character.getType(sign).toByte() in MARKS) marks + 1 else 0
+            return marks > MOST_MARKS
+        }
+        // Nearly every text is left as it is
+        if (text.codePoints().noneMatch(::isTooMany)) return text
+        marks = 0
+        return buildString { text.codePoints().forEach { if (!isTooMany(it)) appendCodePoint(it) } }
+    }
 
     /** Adds the words in [signs] to the lines read so far, to the last one when they stand in it. */
     private fun put(signs: IntArray, boxes: List<Box>, line: Zone?, isNew: Boolean) {
@@ -157,6 +176,13 @@ internal class TextReader(private val bytes: ByteArray, private val info: DjvuIn
         /** Several times the text of a page of a newspaper. */
         const val MOST_TEXT = 400_000
         const val DEEPEST = 16
+
+        /** Bytes after a letter looked at for a space. */
+        const val FEW = 8
+
+        /** Marks one after another on a letter. */
+        const val MOST_MARKS = 30
+        val MARKS = setOf(Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK)
 
         // Kinds of zones
         const val PAGE = 1

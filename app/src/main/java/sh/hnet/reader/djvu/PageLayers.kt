@@ -40,8 +40,8 @@ class PageDecoder(private val file: DjvuFile, helpers: Executor? = null, private
     }
 
     /** Shared shapes, already [known] or still packed, and those they build on themselves. */
-    private class Dictionary(val at: Long, private var shapes: List<Model>?, private val packed: ByteArray?, val below: Dictionary?) {
-        fun shapes(): List<Model> = shapes ?: ShapeDecoder(packed!!) { below?.shapes().orEmpty() }.dictionary().also { shapes = it }
+    private class Dictionary(val at: Long, private var shapes: List<Model>?, private val packed: ByteArray?, private val effort: ShapeDecoder.Effort, val below: Dictionary?) {
+        fun shapes(): List<Model> = shapes ?: ShapeDecoder(packed!!, effort = effort) { below?.shapes().orEmpty() }.dictionary().also { shapes = it }
 
         /** The shapes, if they were needed. */
         fun read(): List<Model>? = shapes
@@ -55,10 +55,11 @@ class PageDecoder(private val file: DjvuFile, helpers: Executor? = null, private
         // The file is read by this thread alone, and no more of it than a page can need
         var left = MOST_PACKED
         fun packed(chunk: DjvuFile.Chunk): ByteArray? = if (chunk.size > left) null else file.bytes(chunk).also { left -= it.size }
+        val effort = ShapeDecoder.Effort()
         fun dictionary(of: DjvuFile.Content): Dictionary? {
             val chunk = of.first("Djbz") ?: return of.shared.firstNotNullOfOrNull(::dictionary)
-            known[chunk.at]?.let { return Dictionary(chunk.at, it, null, null) }
-            return Dictionary(chunk.at, null, packed(chunk) ?: return null, of.shared.firstNotNullOfOrNull(::dictionary))
+            known[chunk.at]?.let { return Dictionary(chunk.at, it, null, effort, null) }
+            return Dictionary(chunk.at, null, packed(chunk) ?: return null, effort, of.shared.firstNotNullOfOrNull(::dictionary))
         }
         val dictionary = dictionary(content)
         val isShort = AtomicBoolean()
@@ -89,7 +90,8 @@ class PageDecoder(private val file: DjvuFile, helpers: Executor? = null, private
                 { if (palette == null) inks = picture("FG44", "FGjp") },
             ),
         )
-        generateSequence(dictionary) { it.below }.forEach { part -> part.read()?.let { known[part.at] = it } }
+        // The page's own at the end, as the last ones are kept
+        generateSequence(dictionary) { it.below }.toList().asReversed().forEach { part -> part.read()?.let { known[part.at] = it } }
         if (mask == null) return PageLayers(info, background, null, null, null, isShort.get(), isUnreadable = background == null && chunks.isNotEmpty())
         return PageLayers(info, background, mask, if (tones == null) palette else palette?.map { tuned(it, tones) }, inks, isShort.get(), isUnreadable = false)
     }

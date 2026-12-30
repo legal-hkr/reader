@@ -39,6 +39,28 @@ class FoldedTextTest {
     }
 
     @Test
+    fun spacesBesideChineseAndJapaneseSignsAreNothing() {
+        assertEquals(1, find("コンピュー\nタ", "コンピュータ").size)
+        assertEquals(1, find("今日は、\n晴れです。", "今日は、晴れ").size)
+        assertEquals(1, find("第1\n章です", "第1章").size)
+        assertEquals(1, find("コ ー ヒ ー", "コーヒー").size)
+        assertEquals(1, find("2026 年 12 月 30 日", "12月30日").size)
+        assertEquals(1, find("PDF 本", "PDF本").size)
+        assertEquals(1, find("PDF本", "pdf 本").size)
+        // Those between other words stay
+        assertEquals(0, find("raz dwa 本", "razdwa").size)
+    }
+
+    @Test
+    fun aMarkThatMakesAnotherLetterIsNoAccent() {
+        assertEquals(listOf(3..4), find("バス ハス パス", "ハス"))
+        assertEquals(listOf(0..1), find("ガス カス", "ガス"))
+        assertEquals(emptyList<IntRange>(), find("ทุ", "ที่"))
+        assertEquals(1, find("ﾃﾞﾙ", "ﾃﾞﾙ").size)
+        assertEquals(1, find("שָׁלוֹם", "שלום").size)
+    }
+
+    @Test
     fun aWordBrokenAtALineEndIsWhole() {
         val page = "niespo$broken\ndzianie"
         assertEquals(listOf(0..14), find(page, "niespodzianie"))

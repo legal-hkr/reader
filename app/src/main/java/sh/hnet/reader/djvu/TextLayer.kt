@@ -8,7 +8,7 @@ import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.FoldedText
 import sh.hnet.reader.text.Found
 import sh.hnet.reader.text.Word
-import sh.hnet.reader.text.isWithoutSpaces
+import sh.hnet.reader.text.areTogether
 
 /** Letters without a space between them, with a place for each. */
 internal class Token(val signs: IntArray, val boxes: List<Box>) {
@@ -44,7 +44,7 @@ class TextLayer internal constructor(val width: Int, val height: Int, lines: Lis
         for ((row, line) in lines.withIndex()) for ((place, token) in line.withIndex()) {
             val before = words.lastOrNull()
             // Where people write without spaces, a file may still have each letter as a word
-            if (before != null && (before.line != row || !isWithoutSpaces(before.text) || !isWithoutSpaces(token.text))) {
+            if (before != null && (before.line != row || !areTogether(before.text.codePointBefore(before.text.length), token.signs.first()))) {
                 rows[at] = before.line
                 signs[at++] = if (before.line == row) ' '.code else '\n'.code
             }
@@ -78,8 +78,8 @@ class TextLayer internal constructor(val width: Int, val height: Int, lines: Lis
     private fun marks(indexes: IntRange): List<Box> = indexes.filter { boxes[it] != null }.groupBy { rows[it] }.map { (row, own) ->
         val box = own.mapNotNull { boxes[it] }.reduce(Box::union)
         val line = lines[row]
-        // One that runs up the page is as high as all its words together
-        if (line.height > 2 * box.height) box else Box(box.left, line.top, box.right, line.bottom)
+        // One that runs up or down the page is as high as all its words together
+        if (line.height > 2 * box.height || line.height > 2 * line.width) box else Box(box.left, line.top, box.right, line.bottom)
     }
 
     companion object {

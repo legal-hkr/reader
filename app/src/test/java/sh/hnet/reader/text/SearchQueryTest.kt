@@ -51,6 +51,15 @@ class SearchQueryTest {
     }
 
     @Test
+    fun matchesSideBySideAreAllFound() {
+        fun found(typed: String, page: String) = query(typed).find { text -> FoldedText(page.codePoints().toArray()).find(text).map { Found(it.first, emptyList(), it.last + 1) } }.map { it.start }
+        val rare = String(Character.toChars(0x20BB7)) + "野"
+        assertEquals(listOf(0, 2, 4), found(rare, rare.repeat(3)))
+        assertEquals(listOf(0, 1), found("fi", "ﬁﬁ"))
+        assertEquals(listOf(0, 2), found("aa", "aaaaa"))
+    }
+
+    @Test
     fun aLongerOneNarrows() {
         assertTrue(query("Krzyw").narrows(query("krz")))
         assertTrue(query("don’t").narrows(query("don'")))

@@ -127,6 +127,9 @@ class PageEngine(limit: Long) {
                 }
             } catch (e: Exception) {
                 continuation.resumeWithException(e)
+            } catch (e: OutOfMemoryError) {
+                // It would end the thread, and with it the app; to those who wait it is work that couldn't be done
+                continuation.resumeWithException(IllegalStateException(e))
             }
             return true
         }

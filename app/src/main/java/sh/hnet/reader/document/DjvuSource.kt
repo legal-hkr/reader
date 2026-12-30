@@ -108,11 +108,17 @@ private class DjvuSource(private val file: DocumentFile, private val document: D
     private fun layer(page: Int): TextLayer? {
         read?.takeIf { it.page == page }?.let { return it.layer }
         val layer = try {
-            TextLayer.read(document, page)
+            try {
+                TextLayer.read(document, page)
+            } catch (_: OutOfMemoryError) {
+                // Or the page would count as one without text for as long as the document is open
+                trim()
+                TextLayer.read(document, page)
+            }
         } catch (_: DjvuFormatException) {
             null
         } catch (_: OutOfMemoryError) {
-            null
+            return null
         }
         read = ReadText(page, layer)
         return layer

@@ -89,8 +89,9 @@ class Extract(val text: String, val start: Int, val end: Int) {
                 var isLineEnd = sign == '\n' || sign == '\r'
                 while (at < text.length && text[at].isBlank()) if (text[at++] in "\r\n") isLineEnd = true
                 // A line's end within a script without spaces is no space
-                val around = listOf(lastOrNull() ?: previous, text.getOrNull(at) ?: next)
-                if (!isLineEnd || !around.all { it != null && isWithoutSpaces(it.code) }) append(' ')
+                val before = lastOrNull() ?: previous
+                val after = text.getOrNull(at) ?: next
+                if (!isLineEnd || before == null || after == null || !areTogether(before.code, after.code)) append(' ')
             }
         }
     }

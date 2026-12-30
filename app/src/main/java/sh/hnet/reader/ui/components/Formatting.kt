@@ -1,10 +1,15 @@
 package sh.hnet.reader.ui.components
 
+import android.annotation.SuppressLint
+import android.os.LocaleList
 import android.content.Context
+import android.content.res.Configuration
 import android.text.format.DateFormat
+import android.text.format.Formatter
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
@@ -28,6 +33,11 @@ fun formatMoment(context: Context, moment: Instant, skeleton: String, locale: Lo
     val pattern = DateFormat.getBestDateTimePattern(locale, skeleton + if (DateFormat.is24HourFormat(context)) "Hm" else "hm")
     return DateTimeFormatter.ofPattern(pattern, locale).format(moment.atZone(ZoneId.systemDefault()))
 }
+
+/** The size of a file: "2.4 MB". The app is given out whole, never in parts by language, which is what lint worries about. */
+@SuppressLint("AppBundleLocaleChanges")
+@Composable
+fun formatSize(bytes: Long): String = Formatter.formatFileSize(LocalContext.current.createConfigurationContext(Configuration().apply { setLocales(LocaleList(appLocale())) }), bytes)
 
 /** A count in the locale's format ("8,214", "8 214"). */
 @Composable
