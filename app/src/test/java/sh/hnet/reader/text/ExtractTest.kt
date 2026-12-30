@@ -34,5 +34,18 @@ class ExtractTest {
     }
 
     @Test
+    fun aWideScriptLeavesRoomForTheMatch() {
+        val before = "本".repeat(38)
+        assertEquals("…" + "本".repeat(20) + "[読む]", show(Extract.of(before, false, "読む", false, "読む")))
+        assertEquals("a".repeat(40) + "[b]", show(Extract.of("a".repeat(40), false, "b", false, "b")))
+    }
+
+    @Test
+    fun aLinesEndInAScriptWithoutSpacesIsNothing() {
+        assertEquals("文章を[読む]ときの本", show(Extract.of("文\r\n章を\n", false, "読む\nときの\r\n本", false, "読む")))
+        assertEquals("本 [PDF] 本", show(Extract.of("本\n", false, "PDF\n本", false, "pdf")))
+    }
+
+    @Test
     fun aTextShorterThanTheQueryIsTakenWhole() = assertEquals("[ab]", show(Extract.of("", false, "ab", false, "abc")))
 }

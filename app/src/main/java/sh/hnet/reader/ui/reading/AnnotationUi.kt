@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -63,6 +64,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import sh.hnet.reader.R
 import sh.hnet.reader.annotations.Drawing
@@ -79,6 +81,9 @@ import sh.hnet.reader.ui.components.DialogConfirmButton
 import sh.hnet.reader.ui.components.DialogDismissButton
 import sh.hnet.reader.ui.components.TooltipIconButton
 
+/** What the three icons of the bar and the gaps take beside the button that saves. */
+private val BESIDE_SAVE = 168.dp
+
 /** The bar of the frame in which annotations are made (SPEC §6.12.1). */
 @Composable
 fun AnnotationTopBar(annotations: DocumentAnnotations, insets: WindowInsets, onClose: () -> Unit, onSave: () -> Unit) {
@@ -89,9 +94,11 @@ fun AnnotationTopBar(annotations: DocumentAnnotations, insets: WindowInsets, onC
         actions = {
             TooltipIconButton(R.drawable.ic_undo, stringResource(R.string.content_description_undo), annotations::undo, enabled = !isSaving && annotations.canUndo)
             TooltipIconButton(R.drawable.ic_redo, stringResource(R.string.content_description_redo), annotations::redo, enabled = !isSaving && annotations.canRedo)
-            Button(onClick = onSave, enabled = !isSaving && annotations.isChanged, modifier = Modifier.padding(horizontal = 8.dp)) {
+            // The bar doesn't make its actions narrower: a longer text would push Undo over Close
+            val room = LocalWindowInfo.current.containerDpSize.width - BESIDE_SAVE
+            Button(onClick = onSave, enabled = !isSaving && annotations.isChanged, contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight), modifier = Modifier.padding(horizontal = 8.dp).widthIn(max = room)) {
                 if (isSaving) LoadingIndicator(Modifier.padding(end = 8.dp).size(20.dp))
-                Text(stringResource(if (isSaving) R.string.button_saving else if (annotations.toCopy) R.string.button_save_copy else R.string.button_save))
+                Text(stringResource(if (isSaving) R.string.button_saving else if (annotations.toCopy) R.string.button_save_copy else R.string.button_save), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         windowInsets = insets,

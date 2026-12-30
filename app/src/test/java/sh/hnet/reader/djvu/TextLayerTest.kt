@@ -101,7 +101,8 @@ class TextLayerTest {
         assertEquals("ﬁlmy", marked("stare ﬁlmy tu", "filmy"))
         assertEquals("oﬃce", marked("the oﬃce ﬁle", "office"))
         assertEquals("so${softHyphen}cial", marked("a so${softHyphen}cial b", "social"))
-        assertEquals("京都 庁", marked("東京都\n庁舎", "京都庁"))
+        // The end of a line is no space there
+        assertEquals("京都庁", marked("東京都\n庁舎", "京都庁"))
     }
 
     @Test

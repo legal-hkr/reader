@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">阅读器</string>
+    <string name="content_description_back">返回</string>
+    <string name="title_settings">设置</string>
+    <string name="title_settings_about">关于</string>
+    <string name="label_version_value">版本 %s</string>
+    <string name="button_cancel">取消</string>
+    <string name="msg_about_privacy">此应用无法访问互联网，只能看到在应用中打开的文件。无需帐号，没有分析，也没有其他服务。</string>
+    <string name="label_licenses">开源许可</string>
+    <string name="desc_licenses">此应用使用的开源组件</string>
+    <string name="label_apache_license">Apache License 2.0</string>
+    <string name="label_bsd_license">BSD 3-Clause License</string>
+    <string name="button_close">关闭</string>
+    <string name="title_settings_group_app">应用</string>
+    <string name="title_settings_group_data">数据</string>
+    <string name="title_settings_language">语言</string>
+    <string name="language_system_default">系统默认</string>
+    <string name="title_settings_reset">重置</string>
+    <string name="desc_settings_reset_row">文件保持不变</string>
+    <string name="desc_settings_reset">所有设置将恢复默认，应用将跟随系统语言。文件保持不变。</string>
+    <string name="button_restore_defaults">恢复默认设置</string>
+    <string name="title_confirm_restore_defaults">要恢复默认设置吗？</string>
+    <string name="msg_confirm_restore_defaults">所有设置都将恢复默认，应用将跟随系统语言。文件将保持不变。</string>
+    <string name="button_restore">恢复</string>
+    <string name="msg_defaults_restored">已恢复默认设置</string>
+    <string name="title_about_license">许可</string>
+    <string name="msg_license_english_only">仅英文原文具有法律约束力。</string>
+    <string name="title_about_source">源代码</string>
+    <string name="msg_no_browser">没有可以打开此链接的应用</string>
+    <string name="whats_new_title">新功能</string>
+    <string name="whats_new_badge">新</string>
+    <plurals name="whats_new_row_supporting">
+        <item quantity="other">版本 %1$s，%2$d 项更改</item>
+    </plurals>
+    <string name="whats_new_updated_snackbar">已更新到版本 %1$s</string>
+    <!-- Reading (stage 1a) -->
+    <string name="button_open_file">打开文件</string>
+    <string name="label_page_of">第 %1$d 页，共 %2$d 页</string>
+    <string name="title_cannot_open">无法打开文件</string>
+    <string name="msg_page_not_drawn">无法显示第 %1$d 页</string>
+    <string name="button_show">显示</string>
+    <string name="button_copy">复制</string>
+    <string name="msg_copied">已复制</string>
+
+    <!-- Passwords, errors, More and Details (stage 1b) -->
+    <string name="title_password">输入密码</string>
+    <string name="msg_password"><![CDATA[文件 <b>%1$s</b> 受密码保护。]]></string>
+    <string name="hint_password">密码</string>
+    <string name="content_description_show_password">显示密码</string>
+    <string name="content_description_hide_password">隐藏密码</string>
+    <string name="error_wrong_password">密码错误</string>
+    <string name="button_open">打开</string>
+    <string name="error_damaged">文件已损坏。</string>
+    <string name="error_empty">文件为空。</string>
+    <string name="error_not_supported">此应用不支持这种类型的文件。</string>
+    <string name="error_protection_unknown">系统不支持此文件的保护方式。</string>
+    <string name="error_protected_djvu">文件已加密。此应用不支持此类文件。</string>
+    <string name="error_in_parts">此文档分成了多个文件，而此文件仅包含它们的列表。此应用只能打开保存在单个文件中的文档。</string>
+    <string name="error_password_unsupported">文件受密码保护。此手机无法打开此类文件。</string>
+    <string name="error_access_ended">文件的访问权限已过期。请在来源应用中重新打开，或从手机中选择文件。</string>
+    <string name="error_file_went_away">文件已不可用。</string>
+    <string name="button_choose_file">选择文件</string>
+    <string name="tooltip_more">更多</string>
+    <string name="menu_save_copy">保存副本</string>
+    <string name="menu_share">分享</string>
+    <string name="menu_open_elsewhere">在其他应用中打开</string>
+    <string name="menu_details">详细信息</string>
+    <string name="status_saving_copy">正在保存副本…</string>
+    <string name="msg_copy_saved">已保存副本</string>
+    <string name="error_copy_not_saved">无法保存副本。</string>
+    <string name="error_share_failed">无法分享文件。</string>
+    <string name="error_no_other_app">没有其他应用可以打开此文件。</string>
+    <string name="label_file_name">文件名</string>
+    <string name="label_title">标题</string>
+    <string name="label_author">作者</string>
+    <string name="label_page_count">页数</string>
+    <string name="value_page_count">%1$s（%2$s）</string>
+    <string name="label_size">大小</string>
+    <string name="label_created">创建时间</string>
+    <string name="label_changed">修改时间</string>
+    <string name="label_opened_from">打开来源</string>
+
+    <!-- The start screen, History, Reading and Backup (stage 2a) -->
+    <string name="label_continue_reading">继续阅读</string>
+    <string name="title_earlier">更早</string>
+    <string name="label_page_of_when">第 %1$d 页，共 %2$d 页，%3$s</string>
+    <string name="label_pages_when">页数：%1$d，%2$s</string>
+    <string name="label_day_today">今天</string>
+    <string name="label_day_yesterday">昨天</string>
+    <string name="label_file_unavailable_when">文件不可用，%1$s</string>
+    <string name="label_remove_from_history">从历史记录中移除</string>
+    <string name="msg_removed_from_history">已从历史记录中移除</string>
+    <string name="button_undo">撤消</string>
+    <string name="title_file_gone">找不到文件</string>
+    <string name="msg_file_gone"><![CDATA[文件 <b>%1$s</b> 已被删除或移动，或位于已取出的存储卡上。如果文件在其他位置，请重新指定。阅读位置将会保留。]]></string>
+    <string name="button_locate_file">指定文件</string>
+    <string name="button_clear_history">清除历史记录</string>
+    <string name="title_clear_history">要清除历史记录吗？</string>
+    <string name="msg_clear_history">这将移除文档列表（%1$s）、阅读位置和书签。文件本身将保持不变。</string>
+    <string name="button_clear">清除</string>
+    <string name="msg_empty_history">最近打开的文档将显示在这里</string>
+    <string name="msg_history_off">历史记录已关闭</string>
+    <string name="error_history">无法更改历史记录。</string>
+    <string name="error_setting_not_saved">无法保存设置。</string>
+    <string name="title_settings_reading">阅读</string>
+    <string name="desc_reading_continuous">连续视图</string>
+    <string name="desc_reading_screen_on">屏幕保持常亮</string>
+    <string name="label_screen_on">保持屏幕常亮</string>
+    <string name="desc_screen_on">阅读期间。</string>
+    <string name="desc_old_component">此手机没有用于文档的较新系统组件。无法打开受密码保护的文件，点按两次也无法识别文本栏。</string>
+    <string name="title_settings_history">历史记录</string>
+    <string name="desc_history">文档：%1$s</string>
+    <string name="desc_history_off">已关闭</string>
+    <string name="label_remember_documents">记住文档</string>
+    <string name="desc_remember_documents">已打开文档的列表、阅读位置和书签。仅保存在此手机上。</string>
+    <string name="msg_history_turned_off">已关闭并清除历史记录</string>
+    <string name="desc_reset_history">文档列表、阅读位置和书签保持不变。</string>
+    <string name="msg_reset_history">文档列表、阅读位置和书签将保持不变。</string>
+    <string name="title_backup">备份</string>
+    <string name="desc_backup_row">设置保存在 JSON 文件中</string>
+    <string name="msg_backup_intro">备份包含应用的设置。由于文件访问权限无法转移到其他手机，备份不包含历史记录、阅读位置和书签。</string>
+    <string name="label_create_backup">创建备份</string>
+    <string name="label_last_backup">上次备份：%s</string>
+    <string name="label_no_backup">还没有备份</string>
+    <string name="label_saving_backup">正在保存…</string>
+    <string name="label_restore_backup">从备份恢复</string>
+    <string name="desc_restore_backup">替换设置</string>
+    <string name="msg_backup_saved"><![CDATA[备份已保存为 <b>%s</b>]]></string>
+    <string name="error_backup_write"><![CDATA[无法写入 <b>%s</b>。]]></string>
+    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> 不是此应用的备份。]]></string>
+    <string name="error_backup_newer">此备份由更新版本的应用创建。请先更新应用再恢复。</string>
+    <string name="error_backup_unreadable"><![CDATA[无法读取 <b>%s</b>。]]></string>
+    <string name="title_restore_confirm">要恢复此备份吗？</string>
+    <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – 于 %2$s 由版本 %3$s 创建。]]></string>
+    <string name="msg_restore_replaces">当前设置将被替换。</string>
+    <string name="msg_restore_clears_history">历史记录将被关闭并清除。</string>
+    <string name="msg_restored">已恢复设置</string>
+    <string name="error_restore">无法恢复备份。</string>
+
+    <!-- Fast scroller, Go to page, Print and the screen time (stage 2b) -->
+    <string name="label_number_of">%1$d / %2$d</string>
+    <string name="title_go_to_page">转到页面</string>
+    <string name="hint_page_range">页码（1–%1$d）</string>
+    <string name="error_page_range">此文档的页数：%1$d</string>
+    <string name="button_go">转到</string>
+    <string name="menu_print">打印</string>
+    <string name="error_print">无法打印文件。</string>
+    <string name="label_screen_on_time">距上次触摸的时间</string>
+    <string name="value_minutes">%1$d 分钟</string>
+
+    <!-- Contents, page previews, links and jumps (stage 3a) -->
+    <string name="tooltip_contents">目录和页面</string>
+    <string name="label_contents">目录</string>
+    <string name="label_pages">页面</string>
+    <string name="msg_no_contents">此文档没有目录</string>
+    <string name="content_description_expand">展开</string>
+    <string name="content_description_collapse">收起</string>
+    <string name="label_page">第 %1$d 页</string>
+    <string name="button_jump_back">返回</string>
+    <string name="title_open_browser">要在浏览器中打开吗？</string>
+    <string name="title_open_other_app">要在其他应用中打开吗？</string>
+    <string name="button_copy_address">复制地址</string>
+    <string name="error_link_not_opened">此应用不打开这种类型的链接。</string>
+
+    <!-- Dark pages and View (stage 3b) -->
+    <string name="title_view">视图</string>
+    <string name="label_dark_pages">深色页面</string>
+    <string name="desc_dark_pages">浅色纸张变为深色</string>
+    <string name="desc_view_scope">仅适用于此文档。</string>
+    <string name="desc_reading_dark">深色页面</string>
+    <string name="desc_dark_pages_all">适用于所有文档，除非在“视图”中另行设置。</string>
+
+    <!-- The strip of pages beside the page (stage 3b) -->
+    <string name="tooltip_pages_beside">在页面旁显示</string>
+    <string name="content_description_close_previews">关闭页面预览</string>
+
+    <!-- Selected text (stage 4a) -->
+    <string name="menu_select_page">选择整页</string>
+    <string name="error_text_not_passed">无法传送文本。</string>
+    <string name="msg_page_is_picture">此页面是图像，没有可选择的文本。</string>
+
+    <!-- Search (stage 4b) -->
+    <string name="tooltip_search">搜索</string>
+    <string name="hint_search_document">在文档中搜索</string>
+    <string name="content_description_close_search">关闭搜索</string>
+    <string name="content_description_clear_search">清除</string>
+    <string name="tooltip_previous_match">上一个结果</string>
+    <string name="tooltip_next_match">下一个结果</string>
+    <string name="tooltip_results">结果列表</string>
+    <string name="title_results">结果（%1$d）</string>
+    <string name="msg_no_matches">无结果</string>
+    <string name="msg_no_matches_pictures">无结果。没有文本的页面：%1$d。</string>
+    <string name="msg_scan_no_search">此文档是扫描件，没有可搜索的文本。</string>
+    <string name="menu_search_document">在文档中搜索</string>
+    <string name="desc_old_component_text">也无法搜索和选择文本。</string>
+
+    <!-- Bookmarks (stage 5a) -->
+    <string name="label_bookmarks">书签</string>
+    <string name="content_description_bookmark_add">添加书签</string>
+    <string name="content_description_bookmark_remove">移除书签</string>
+    <string name="content_description_bookmark_on_page">此页面有书签</string>
+    <string name="msg_no_bookmarks">添加了书签的页面将显示在这里</string>
+    <string name="msg_bookmark_removed">已移除书签</string>
+    <string name="error_bookmark">无法更改书签。</string>
+
+    <!-- One page and volume keys (stage 5b) -->
+    <string name="label_view_continuous">连续</string>
+    <string name="label_view_single">单页</string>
+    <string name="label_page_view">页面视图</string>
+    <string name="desc_reading_single">单页视图</string>
+    <string name="label_volume_keys">音量键翻页</string>
+
+    <!-- Cropped margins (stage 5c) -->
+    <string name="label_cut_margins">裁剪页边距</string>
+    <string name="desc_cut_margins">文本放大 %1$d%%</string>
+    <string name="desc_no_margins">此文档没有可裁剪的页边距</string>
+    <string name="desc_checking_margins">正在检查页边距…</string>
+
+    <!-- Annotations (stage 6a) -->
+    <string name="tooltip_annotations">注释</string>
+    <string name="menu_highlight">突出显示</string>
+    <string name="content_description_close_annotations">关闭注释</string>
+    <string name="content_description_undo">撤消</string>
+    <string name="content_description_redo">重做</string>
+    <string name="tool_highlighter">荧光笔</string>
+    <string name="color_yellow">黄色</string>
+    <string name="color_green">绿色</string>
+    <string name="color_blue">蓝色</string>
+    <string name="color_pink">粉色</string>
+    <string name="tooltip_delete">删除</string>
+    <string name="button_save">保存</string>
+    <string name="button_saving">正在保存…</string>
+    <string name="button_save_copy">保存副本</string>
+    <string name="msg_annotations_saved">已保存注释</string>
+    <string name="error_annotations_not_saved">无法保存注释。原文件未更改。</string>
+    <string name="error_annotation_not_changed">无法更改注释。</string>
+    <string name="error_not_annotatable">文档已损坏，无法添加注释。</string>
+    <string name="title_annotate_copy">要在副本中添加注释吗？</string>
+    <string name="msg_annotate_copy">此文件为只读。可以将注释保存到副本中，并选择保存位置。原文件将保持不变。</string>
+    <string name="button_add_to_copy">添加到副本</string>
+    <string name="title_signed">要更改已签名的文档吗？</string>
+    <string name="msg_signed">更改后，电子签名可能不再有效。可以将注释保存到副本中，使已签名的原文件保持不变。</string>
+    <string name="button_change_original">更改原文件</string>
+    <string name="title_original_incomplete">原文件未完整保存</string>
+    <string name="msg_original_incomplete">包含注释的完整文档仍在应用中。请将其保存为副本。</string>
+    <string name="title_discard_changes">要舍弃更改吗？</string>
+    <string name="desc_discard_annotations">注释尚未保存。</string>
+    <string name="button_keep_editing">继续修改</string>
+    <string name="button_discard">舍弃</string>
+
+    <!-- Annotations (stage 6b) -->
+    <string name="tool_select">选择</string>
+    <string name="tool_pen">笔</string>
+    <string name="tool_eraser">橡皮擦</string>
+    <string name="content_description_size_small">细</string>
+    <string name="content_description_size_medium">中等</string>
+    <string name="content_description_size_large">粗</string>
+    <string name="color_black">黑色</string>
+    <string name="color_red">红色</string>
+    <string name="button_delete_all_annotations">删除所有注释</string>
+
+    <!-- Annotations (stage 6c) -->
+    <string name="tool_text">文本</string>
+    <string name="label_text_background">背景</string>
+    <string name="tooltip_edit">修改</string>
+    <string name="content_description_text_small">小号文本</string>
+    <string name="content_description_text_medium">中号文本</string>
+    <string name="content_description_text_large">大号文本</string>
+
+    <!-- The review before v0.1.0 -->
+    <string name="error_open_elsewhere_failed">无法在其他应用中打开文件。</string>
+    <string name="desc_no_annotations">注释需要更新版本的文档系统组件。</string>
+
+    <!-- The language of these texts, for dates and numbers (stage 8) -->
+    <string name="app_locale">zh</string>
+    <!-- Parts put together (stage 8) -->
+    <string name="separator_parts">，</string>
+    <string name="value_two_sentences">%1$s%2$s</string>
+    <string name="value_day_time">%1$s %2$s</string>
+</resources>

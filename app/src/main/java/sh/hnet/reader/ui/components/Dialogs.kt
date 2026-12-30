@@ -3,7 +3,7 @@ package sh.hnet.reader.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,8 +88,8 @@ fun DestructiveButton(text: String, @DrawableRes icon: Int, onClick: () -> Unit,
         onClick = onClick,
         enabled = enabled,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        // 56 dp as the family's other full-width buttons (the owner, 27 Nov 2026): M3's default 40 dp made it much lower than them
-        modifier = modifier.fillMaxWidth().height(56.dp),
+        // At least 56 dp, as the family's other full-width buttons (the owner, 27 Nov 2026): M3's default 40 dp made it much lower than them
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp),
     ) {
         Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
         Text(text, modifier = Modifier.padding(start = 8.dp))

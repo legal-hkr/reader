@@ -43,8 +43,8 @@ android {
     }
     androidResources {
         generateLocaleConfig = true
-        // Libraries' translations limited to the app's languages
-        localeFilters += listOf("en", "pl")
+        // Libraries' translations limited to the app's languages; the libraries' Chinese is per region. Without the traditional one (zh-rTW, zh-rHK), which the app doesn't have: Android 14 would count it as the app's and pass over the user's next language
+        localeFilters += listOf("en", "de", "es", "fr", "ja", "pl", "zh", "zh-rCN")
     }
     // F-Droid: no dependency metadata blob in the APK
     dependenciesInfo {

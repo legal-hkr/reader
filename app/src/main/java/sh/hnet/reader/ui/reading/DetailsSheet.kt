@@ -5,7 +5,6 @@ package sh.hnet.reader.ui.reading
 import android.content.ClipData
 import android.content.Context
 import android.content.res.Configuration
-import android.text.format.DateFormat
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,11 +41,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 import sh.hnet.reader.R
+import sh.hnet.reader.ui.components.appLocale
 import sh.hnet.reader.ui.components.formatCount
+import sh.hnet.reader.ui.components.formatMoment
 import sh.hnet.reader.ui.components.groupShapes
 
 /** What is known about the document (SPEC §6.11), as Gallery's Info: rows to read, a long press copies one. */
@@ -90,22 +90,22 @@ fun DetailsSheet(model: ReadingViewModel, onDismiss: () -> Unit) {
 @Composable
 private fun rows(details: DocumentDetails): List<Pair<String, String>> {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = appLocale()
     val count = formatCount(details.pageCount)
     return listOf(
         stringResource(R.string.label_file_name) to details.fileName,
         stringResource(R.string.label_title) to details.info.title,
         stringResource(R.string.label_author) to details.info.author,
-        stringResource(R.string.label_page_count) to (details.paper?.let { stringResource(R.string.value_page_count, count, it) } ?: count),
+        stringResource(R.string.label_page_count) to (details.paper?.let { stringResource(R.string.value_page_count, count, it.joinToString(stringResource(R.string.separator_parts))) } ?: count),
         stringResource(R.string.label_size) to Formatter.formatFileSize(context, details.size),
-        stringResource(R.string.label_created) to details.info.created?.let { formatMoment(it, context, locale) },
-        stringResource(R.string.label_changed) to details.info.modified?.let { formatMoment(it, context, locale) },
+        stringResource(R.string.label_created) to details.info.created?.let { dayAndTime(it, context, locale) },
+        stringResource(R.string.label_changed) to details.info.modified?.let { dayAndTime(it, context, locale) },
         stringResource(R.string.label_opened_from) to details.openedFrom,
     ).mapNotNull { (label, value) -> value?.let { label to it } }
 }
 
 /** "3 March 2026, 11:20", with the phone's 12 or 24 hours. */
-private fun formatMoment(moment: Instant, context: Context, locale: Locale): String {
+private fun dayAndTime(moment: Instant, context: Context, locale: Locale): String {
     val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale).format(moment.atZone(ZoneId.systemDefault()))
-    return "$day, ${DateFormat.getTimeFormat(context).format(Date.from(moment))}"
+    return context.getString(R.string.value_day_time, day, formatMoment(context, moment, "", locale))
 }

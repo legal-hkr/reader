@@ -3,7 +3,7 @@ package sh.hnet.reader.text
 /** A match with the words around it, as the list of results shows it: the match is what lies between [start] and [end] of [text]. */
 class Extract(val text: String, val start: Int, val end: Int) {
     companion object {
-        /** So many characters of the page are asked for before the match: it always begins within two lines of the list. */
+        /** So many characters of the page are asked for before the match, and half as many are kept of Chinese and Japanese, twice as wide: it always begins within two lines of the list. */
         const val BEFORE = 40
 
         /** And so many after the length of what is searched for. */
@@ -15,13 +15,28 @@ class Extract(val text: String, val start: Int, val end: Int) {
          * @param end Where the match ends in [after]
          */
         fun of(before: String, cutBefore: Boolean, after: String, cutAfter: Boolean, query: String, end: Int = matchEnd(after, query)): Extract {
-            val whole = if (cutBefore) before.indexOfFirst { it.isWhitespace() }.let { if (it in 0 until before.lastIndex) before.substring(it + 1) else before } else before
-            val lead = (if (cutBefore) "…" else "") + tidy(whole, after.firstOrNull()).trimStart()
-            val match = tidy(after.substring(0, end), after.getOrNull(end))
+            val near = nearest(before)
+            val isCut = cutBefore || near.length < before.length
+            val whole = if (isCut) near.indexOfFirst { it.isWhitespace() }.let { if (it in 0 until near.lastIndex) near.substring(it + 1) else near } else near
+            val lead = (if (isCut) "…" else "") + tidy(whole, null, after.firstOrNull()).trimStart()
+            val match = tidy(after.substring(0, end), null, after.getOrNull(end))
             val rest = after.substring(end)
             val kept = if (cutAfter) rest.indexOfLast { it.isWhitespace() }.let { if (it > 0) rest.substring(0, it) else rest } else rest
-            val tail = tidy(kept, null).trimEnd() + if (cutAfter) "…" else ""
+            val tail = tidy(kept, after.getOrNull(end - 1), null).trimEnd() + if (cutAfter) "…" else ""
             return Extract(lead + match + tail, lead.length, lead.length + match.length)
+        }
+
+        /** The end of [before] that takes no more room than [BEFORE] letters. */
+        private fun nearest(before: String): String {
+            var at = before.length
+            var room = BEFORE
+            while (at > 0) {
+                val sign = before.codePointBefore(at)
+                room -= if (isWithoutSpaces(sign)) 2 else 1
+                if (room < 0) break
+                at -= Character.charCount(sign)
+            }
+            return before.substring(at)
         }
 
         /** Where the match of [query] ends that [text] begins with: the page may have more spaces than were typed, and a hyphen where a word is broken. */
@@ -53,8 +68,10 @@ class Extract(val text: String, val start: Int, val end: Int) {
             return if (end > at + 1) end - at else 0
         }
 
-        /** In one line, with broken words put together. [next]: what follows the text. */
-        private fun tidy(text: String, next: Char?): String = buildString {
+        private fun Char.isBlank() = isWhitespace() || isISOControl()
+
+        /** In one line, with broken words put together. [previous] and [next]: what stands around the text. */
+        private fun tidy(text: String, previous: Char?, next: Char?): String = buildString {
             var at = 0
             while (at < text.length) {
                 val broken = brokenAt(text, at)
@@ -65,7 +82,15 @@ class Extract(val text: String, val start: Int, val end: Int) {
                     continue
                 }
                 val sign = text[at++]
-                if (sign.isWhitespace() || sign.isISOControl()) { if (lastOrNull() != ' ') append(' ') } else append(sign)
+                if (!sign.isBlank()) {
+                    append(sign)
+                    continue
+                }
+                var isLineEnd = sign == '\n' || sign == '\r'
+                while (at < text.length && text[at].isBlank()) if (text[at++] in "\r\n") isLineEnd = true
+                // A line's end within a script without spaces is no space
+                val around = listOf(lastOrNull() ?: previous, text.getOrNull(at) ?: next)
+                if (!isLineEnd || !around.all { it != null && isWithoutSpaces(it.code) }) append(' ')
             }
         }
     }

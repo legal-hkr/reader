@@ -122,7 +122,7 @@ fun WindowCard(entry: DocumentRecord, pages: PageColors, today: LocalDate, visit
                     Column(Modifier.padding(start = 20.dp, top = 14.dp, end = 20.dp, bottom = 18.dp)) {
                         Text(stringResource(R.string.label_continue_reading), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = if (LocalDensity.current.fontScale >= 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis)
-                        Text(placeText(entry, gone, today), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(placeText(entry, gone, today), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -160,7 +160,8 @@ fun DocumentRow(entry: DocumentRecord, pages: PageColors, shapes: ListItemShapes
                 }
             }
         },
-        supportingContent = { Text(placeText(entry, gone, today), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // A date with its year doesn't fit in one line in every language
+        supportingContent = { Text(placeText(entry, gone, today), maxLines = 2, overflow = TextOverflow.Ellipsis) },
     ) {
         Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

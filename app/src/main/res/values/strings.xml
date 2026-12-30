@@ -6,9 +6,9 @@
     <string name="title_settings_about">About</string>
     <string name="label_version_value">Version %s</string>
     <string name="button_cancel">Cancel</string>
-    <string name="msg_about_privacy">Reader has no access to the Internet and sees only the files opened in it. No account, no analytics, no other service.</string>
+    <string name="msg_about_privacy">The app has no access to the Internet and sees only the files opened in it. No account, no analytics, no other service.</string>
     <string name="label_licenses">Open-source licenses</string>
-    <string name="desc_licenses">Open-source components used by Reader</string>
+    <string name="desc_licenses">Open-source components used in the app</string>
     <string name="label_apache_license">Apache License 2.0</string>
     <string name="label_bsd_license">BSD 3-Clause License</string>
     <string name="button_close">Close</string>
@@ -18,12 +18,17 @@
     <string name="language_system_default">System default</string>
     <string name="language_name_en" translatable="false">English</string>
     <string name="language_name_pl" translatable="false">Polski</string>
+    <string name="language_name_de" translatable="false">Deutsch</string>
+    <string name="language_name_es" translatable="false">Español</string>
+    <string name="language_name_fr" translatable="false">Français</string>
+    <string name="language_name_ja" translatable="false">日本語</string>
+    <string name="language_name_zh" translatable="false">简体中文</string>
     <string name="title_settings_reset">Reset</string>
-    <string name="desc_settings_reset_row">Files stay as they are</string>
-    <string name="desc_settings_reset">Every setting returns to its default and the app follows the system language. Files stay as they are.</string>
+    <string name="desc_settings_reset_row">Files stay unchanged</string>
+    <string name="desc_settings_reset">Every setting returns to its default and the app follows the system language. Files stay unchanged.</string>
     <string name="button_restore_defaults">Restore defaults</string>
     <string name="title_confirm_restore_defaults">Restore defaults?</string>
-    <string name="msg_confirm_restore_defaults">Every setting will return to its default, and the app will follow the system language. Files will stay as they are.</string>
+    <string name="msg_confirm_restore_defaults">Every setting will return to its default, and the app will follow the system language. Files will stay unchanged.</string>
     <string name="button_restore">Restore</string>
     <string name="msg_defaults_restored">Default settings restored</string>
     <string name="title_about_license">License</string>
@@ -119,8 +124,8 @@
     <string name="label_remember_documents">Remember documents</string>
     <string name="desc_remember_documents">The list of opened documents, reading positions and bookmarks. Only on this phone.</string>
     <string name="msg_history_turned_off">History turned off and cleared</string>
-    <string name="desc_reset_history">The list of documents, reading positions and bookmarks stay as they are.</string>
-    <string name="msg_reset_history">The list of documents, reading positions and bookmarks will stay as they are.</string>
+    <string name="desc_reset_history">The list of documents, reading positions and bookmarks stay unchanged.</string>
+    <string name="msg_reset_history">The list of documents, reading positions and bookmarks will stay unchanged.</string>
     <string name="title_backup">Backup</string>
     <string name="desc_backup_row">Settings in a JSON file</string>
     <string name="msg_backup_intro">The backup contains the app’s settings. It doesn’t include the history, reading positions or bookmarks, because access to files can’t be moved to another phone.</string>
@@ -132,8 +137,8 @@
     <string name="desc_restore_backup">Replaces the settings</string>
     <string name="msg_backup_saved"><![CDATA[Backup saved as <b>%s</b>]]></string>
     <string name="error_backup_write"><![CDATA[Couldn’t write <b>%s</b>.]]></string>
-    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> isn’t a Reader backup.]]></string>
-    <string name="error_backup_newer">This backup was made by a newer version of Reader. Update the app to restore it.</string>
+    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> isn’t a backup of this app.]]></string>
+    <string name="error_backup_newer">This backup was made by a newer version of the app. Update the app to restore it.</string>
     <string name="error_backup_unreadable"><![CDATA[Couldn’t read <b>%s</b>.]]></string>
     <string name="title_restore_confirm">Restore this backup?</string>
     <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – made on %2$s with version %3$s.]]></string>
@@ -275,4 +280,11 @@
     <!-- The review before v0.1.0 -->
     <string name="error_open_elsewhere_failed">Couldn’t open the file in another app.</string>
     <string name="desc_no_annotations">Annotations need a newer version of the system component for documents.</string>
+
+    <!-- The language of these texts, for dates and numbers (stage 8) -->
+    <string name="app_locale">en</string>
+    <!-- Parts put together (stage 8) -->
+    <string name="separator_parts">", "</string>
+    <string name="value_two_sentences">%1$s %2$s</string>
+    <string name="value_day_time">%1$s, %2$s</string>
 </resources>

@@ -7,11 +7,11 @@ import org.junit.Test
 class PaperTest {
     @Test
     fun namesTheKnownPapersEitherWayUp() {
-        assertEquals("A4, 210 × 297 mm", Paper.describe(PageSize(595, 842)))
-        assertEquals("A4, 297 × 210 mm", Paper.describe(PageSize(842, 595)))
-        assertEquals("Letter, 216 × 279 mm", Paper.describe(PageSize(612, 792)))
-        assertEquals("100 × 3000 mm", Paper.describe(PageSize(283, 8504)))
-        assertEquals("A4, 210 × 297 mm", Paper.describe(PageSize(2480, 3508, 300)))
+        assertEquals(listOf("A4", "210 × 297 mm"), Paper.describe(PageSize(595, 842)))
+        assertEquals(listOf("A4", "297 × 210 mm"), Paper.describe(PageSize(842, 595)))
+        assertEquals(listOf("Letter", "216 × 279 mm"), Paper.describe(PageSize(612, 792)))
+        assertEquals(listOf("100 × 3000 mm"), Paper.describe(PageSize(283, 8504)))
+        assertEquals(listOf("A4", "210 × 297 mm"), Paper.describe(PageSize(2480, 3508, 300)))
         assertNull(Paper.describe(PageSize(0, 0)))
     }
 }

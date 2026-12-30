@@ -70,6 +70,6 @@ fun ReadingSettingsScreen(onBack: () -> Unit, messages: Messages) {
         }
         // The one place that says what is missing on a phone without the newest component
         val missing = listOfNotNull(R.string.desc_old_component.takeIf { !opensProtectedFiles }, R.string.desc_old_component_text.takeIf { !opensProtectedFiles }, R.string.desc_no_annotations.takeIf { !showsAnnotations })
-        if (missing.isNotEmpty()) SettingsNote(missing.map { stringResource(it) }.joinToString(" "))
+        if (missing.isNotEmpty()) SettingsNote(missing.map { stringResource(it) }.reduce { before, next -> stringResource(R.string.value_two_sentences, before, next) })
     }
 }

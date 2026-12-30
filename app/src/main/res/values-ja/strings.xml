@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">リーダー</string>
+    <string name="content_description_back">戻る</string>
+    <string name="title_settings">設定</string>
+    <string name="title_settings_about">このアプリについて</string>
+    <string name="label_version_value">バージョン %s</string>
+    <string name="button_cancel">キャンセル</string>
+    <string name="msg_about_privacy">このアプリはインターネットにアクセスせず、アプリで開いたファイルだけを読み取ります。アカウント、分析、その他のサービスはありません。</string>
+    <string name="label_licenses">オープンソース ライセンス</string>
+    <string name="desc_licenses">このアプリで使用しているオープンソース コンポーネント</string>
+    <string name="label_apache_license">Apache License 2.0</string>
+    <string name="label_bsd_license">BSD 3-Clause License</string>
+    <string name="button_close">閉じる</string>
+    <string name="title_settings_group_app">アプリ</string>
+    <string name="title_settings_group_data">データ</string>
+    <string name="title_settings_language">言語</string>
+    <string name="language_system_default">システムのデフォルト</string>
+    <string name="title_settings_reset">リセット</string>
+    <string name="desc_settings_reset_row">ファイルは変更されません</string>
+    <string name="desc_settings_reset">すべての設定がデフォルトに戻り、アプリはシステムの言語で表示されます。ファイルは変更されません。</string>
+    <string name="button_restore_defaults">デフォルトに戻す</string>
+    <string name="title_confirm_restore_defaults">デフォルトに戻しますか？</string>
+    <string name="msg_confirm_restore_defaults">すべての設定がデフォルトに戻り、アプリはシステムの言語で表示されます。ファイルは変更されません。</string>
+    <string name="button_restore">復元</string>
+    <string name="msg_defaults_restored">デフォルトの設定に戻しました</string>
+    <string name="title_about_license">ライセンス</string>
+    <string name="msg_license_english_only">法的拘束力を持つのは英語の原文のみです。</string>
+    <string name="title_about_source">ソースコード</string>
+    <string name="msg_no_browser">リンクを開くアプリがありません</string>
+    <string name="whats_new_title">新機能</string>
+    <string name="whats_new_badge">NEW</string>
+    <plurals name="whats_new_row_supporting">
+        <item quantity="other">バージョン %1$s、%2$d 件の変更</item>
+    </plurals>
+    <string name="whats_new_updated_snackbar">バージョン %1$s に更新しました</string>
+    <!-- Reading (stage 1a) -->
+    <string name="button_open_file">ファイルを開く</string>
+    <string name="label_page_of">%1$d / %2$d ページ</string>
+    <string name="title_cannot_open">ファイルを開けません</string>
+    <string name="msg_page_not_drawn">%1$d ページを表示できません</string>
+    <string name="button_show">表示</string>
+    <string name="button_copy">コピー</string>
+    <string name="msg_copied">コピーしました</string>
+
+    <!-- Passwords, errors, More and Details (stage 1b) -->
+    <string name="title_password">パスワードを入力</string>
+    <string name="msg_password"><![CDATA[ファイル <b>%1$s</b> はパスワードで保護されています。]]></string>
+    <string name="hint_password">パスワード</string>
+    <string name="content_description_show_password">パスワードを表示</string>
+    <string name="content_description_hide_password">パスワードを非表示</string>
+    <string name="error_wrong_password">パスワードが違います</string>
+    <string name="button_open">開く</string>
+    <string name="error_damaged">ファイルが破損しています。</string>
+    <string name="error_empty">ファイルが空です。</string>
+    <string name="error_not_supported">このアプリはこの形式のファイルに対応していません。</string>
+    <string name="error_protection_unknown">ファイルの保護方式にシステムが対応していません。</string>
+    <string name="error_protected_djvu">ファイルが暗号化されています。このアプリは暗号化されたファイルに対応していません。</string>
+    <string name="error_in_parts">このドキュメントは複数のファイルに分かれており、このファイルにはその一覧しかありません。アプリで開けるのは、1 つのファイルに保存されたドキュメントです。</string>
+    <string name="error_password_unsupported">ファイルはパスワードで保護されています。このスマートフォンでは開けません。</string>
+    <string name="error_access_ended">ファイルへのアクセス権の期限が切れました。元のアプリでもう一度開くか、スマートフォンからファイルを選択してください。</string>
+    <string name="error_file_went_away">ファイルは利用できなくなりました。</string>
+    <string name="button_choose_file">ファイルを選択</string>
+    <string name="tooltip_more">その他</string>
+    <string name="menu_save_copy">コピーを保存</string>
+    <string name="menu_share">共有</string>
+    <string name="menu_open_elsewhere">別のアプリで開く</string>
+    <string name="menu_details">詳細</string>
+    <string name="status_saving_copy">コピーを保存しています…</string>
+    <string name="msg_copy_saved">コピーを保存しました</string>
+    <string name="error_copy_not_saved">コピーを保存できませんでした。</string>
+    <string name="error_share_failed">ファイルを共有できませんでした。</string>
+    <string name="error_no_other_app">このファイルを開ける別のアプリがありません。</string>
+    <string name="label_file_name">ファイル名</string>
+    <string name="label_title">タイトル</string>
+    <string name="label_author">作成者</string>
+    <string name="label_page_count">ページ数</string>
+    <string name="value_page_count">%1$s（%2$s）</string>
+    <string name="label_size">サイズ</string>
+    <string name="label_created">作成日時</string>
+    <string name="label_changed">更新日時</string>
+    <string name="label_opened_from">開いた元のアプリ</string>
+
+    <!-- The start screen, History, Reading and Backup (stage 2a) -->
+    <string name="label_continue_reading">続きを読む</string>
+    <string name="title_earlier">以前</string>
+    <string name="label_page_of_when">%1$d / %2$d ページ、%3$s</string>
+    <string name="label_pages_when">ページ数: %1$d、%2$s</string>
+    <string name="label_day_today">今日</string>
+    <string name="label_day_yesterday">昨日</string>
+    <string name="label_file_unavailable_when">ファイルを利用できません、%1$s</string>
+    <string name="label_remove_from_history">履歴から削除</string>
+    <string name="msg_removed_from_history">履歴から削除しました</string>
+    <string name="button_undo">元に戻す</string>
+    <string name="title_file_gone">ファイルが見つかりません</string>
+    <string name="msg_file_gone"><![CDATA[ファイル <b>%1$s</b> は削除または移動されたか、取り外されたメモリカードにあります。別の場所にある場合は、ファイルを指定してください。読書位置は保持されます。]]></string>
+    <string name="button_locate_file">ファイルを指定</string>
+    <string name="button_clear_history">履歴を消去</string>
+    <string name="title_clear_history">履歴を消去しますか？</string>
+    <string name="msg_clear_history">ドキュメントの一覧（%1$s）、読書位置、ブックマークが削除されます。ファイル自体は変更されません。</string>
+    <string name="button_clear">消去</string>
+    <string name="msg_empty_history">最近開いたドキュメントがここに表示されます</string>
+    <string name="msg_history_off">履歴はオフです</string>
+    <string name="error_history">履歴を変更できませんでした。</string>
+    <string name="error_setting_not_saved">設定を保存できませんでした。</string>
+    <string name="title_settings_reading">閲覧</string>
+    <string name="desc_reading_continuous">連続表示</string>
+    <string name="desc_reading_screen_on">画面をオンのまま</string>
+    <string name="label_screen_on">画面をオンのままにする</string>
+    <string name="desc_screen_on">閲覧中のみ。</string>
+    <string name="desc_old_component">このスマートフォンには、ドキュメント用の新しいシステム コンポーネントがありません。パスワードで保護されたファイルは開けず、ダブルタップでテキストの段を認識できません。</string>
+    <string name="title_settings_history">履歴</string>
+    <string name="desc_history">ドキュメント: %1$s</string>
+    <string name="desc_history_off">オフ</string>
+    <string name="label_remember_documents">ドキュメントを記憶</string>
+    <string name="desc_remember_documents">開いたドキュメントの一覧、読書位置、ブックマーク。このスマートフォンにのみ保存されます。</string>
+    <string name="msg_history_turned_off">履歴をオフにして消去しました</string>
+    <string name="desc_reset_history">ドキュメントの一覧、読書位置、ブックマークは変更されません。</string>
+    <string name="msg_reset_history">ドキュメントの一覧、読書位置、ブックマークは変更されません。</string>
+    <string name="title_backup">バックアップ</string>
+    <string name="desc_backup_row">設定を JSON ファイルに保存</string>
+    <string name="msg_backup_intro">バックアップにはアプリの設定が含まれます。ファイルへのアクセス権は別のスマートフォンに移せないため、履歴、読書位置、ブックマークは含まれません。</string>
+    <string name="label_create_backup">バックアップを作成</string>
+    <string name="label_last_backup">前回のバックアップ: %s</string>
+    <string name="label_no_backup">バックアップはまだありません</string>
+    <string name="label_saving_backup">保存しています…</string>
+    <string name="label_restore_backup">バックアップから復元</string>
+    <string name="desc_restore_backup">設定を置き換えます</string>
+    <string name="msg_backup_saved"><![CDATA[バックアップを <b>%s</b> として保存しました]]></string>
+    <string name="error_backup_write"><![CDATA[<b>%s</b> を書き込めませんでした。]]></string>
+    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> はこのアプリのバックアップではありません。]]></string>
+    <string name="error_backup_newer">このバックアップは新しいバージョンのアプリで作成されました。復元するにはアプリを更新してください。</string>
+    <string name="error_backup_unreadable"><![CDATA[<b>%s</b> を読み込めませんでした。]]></string>
+    <string name="title_restore_confirm">このバックアップを復元しますか？</string>
+    <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – %2$s にバージョン %3$s で作成]]></string>
+    <string name="msg_restore_replaces">現在の設定は置き換えられます。</string>
+    <string name="msg_restore_clears_history">履歴はオフになり、消去されます。</string>
+    <string name="msg_restored">設定を復元しました</string>
+    <string name="error_restore">バックアップを復元できませんでした。</string>
+
+    <!-- Fast scroller, Go to page, Print and the screen time (stage 2b) -->
+    <string name="label_number_of">%1$d / %2$d</string>
+    <string name="title_go_to_page">ページに移動</string>
+    <string name="hint_page_range">ページ（1～%1$d）</string>
+    <string name="error_page_range">このドキュメントのページ数: %1$d</string>
+    <string name="button_go">移動</string>
+    <string name="menu_print">印刷</string>
+    <string name="error_print">ファイルを印刷できませんでした。</string>
+    <string name="label_screen_on_time">最後に触れてからの時間</string>
+    <string name="value_minutes">%1$d 分</string>
+
+    <!-- Contents, page previews, links and jumps (stage 3a) -->
+    <string name="tooltip_contents">目次とページ</string>
+    <string name="label_contents">目次</string>
+    <string name="label_pages">ページ</string>
+    <string name="msg_no_contents">このドキュメントには目次がありません</string>
+    <string name="content_description_expand">開く</string>
+    <string name="content_description_collapse">折りたたむ</string>
+    <string name="label_page">%1$d ページ</string>
+    <string name="button_jump_back">戻る</string>
+    <string name="title_open_browser">ブラウザで開きますか？</string>
+    <string name="title_open_other_app">別のアプリで開きますか？</string>
+    <string name="button_copy_address">アドレスをコピー</string>
+    <string name="error_link_not_opened">このアプリはこの種類のリンクを開きません。</string>
+
+    <!-- Dark pages and View (stage 3b) -->
+    <string name="title_view">表示</string>
+    <string name="label_dark_pages">ダークページ</string>
+    <string name="desc_dark_pages">明るい紙面を暗く表示します</string>
+    <string name="desc_view_scope">このドキュメントにのみ適用されます。</string>
+    <string name="desc_reading_dark">ダークページ</string>
+    <string name="desc_dark_pages_all">「表示」で別の設定をしていない限り、すべてのドキュメントに適用されます。</string>
+
+    <!-- The strip of pages beside the page (stage 3b) -->
+    <string name="tooltip_pages_beside">ページの横に表示</string>
+    <string name="content_description_close_previews">ページのプレビューを閉じる</string>
+
+    <!-- Selected text (stage 4a) -->
+    <string name="menu_select_page">ページ全体を選択</string>
+    <string name="error_text_not_passed">テキストを渡せませんでした。</string>
+    <string name="msg_page_is_picture">このページは画像です。選択できるテキストはありません。</string>
+
+    <!-- Search (stage 4b) -->
+    <string name="tooltip_search">検索</string>
+    <string name="hint_search_document">ドキュメント内を検索</string>
+    <string name="content_description_close_search">検索を閉じる</string>
+    <string name="content_description_clear_search">クリア</string>
+    <string name="tooltip_previous_match">前の結果</string>
+    <string name="tooltip_next_match">次の結果</string>
+    <string name="tooltip_results">結果の一覧</string>
+    <string name="title_results">結果（%1$d）</string>
+    <string name="msg_no_matches">結果なし</string>
+    <string name="msg_no_matches_pictures">結果なし。テキストのないページ: %1$d</string>
+    <string name="msg_scan_no_search">このドキュメントはスキャン画像です。検索できるテキストはありません。</string>
+    <string name="menu_search_document">ドキュメント内を検索</string>
+    <string name="desc_old_component_text">テキストの検索と選択も利用できません。</string>
+
+    <!-- Bookmarks (stage 5a) -->
+    <string name="label_bookmarks">ブックマーク</string>
+    <string name="content_description_bookmark_add">ブックマークを追加</string>
+    <string name="content_description_bookmark_remove">ブックマークを削除</string>
+    <string name="content_description_bookmark_on_page">このページのブックマーク</string>
+    <string name="msg_no_bookmarks">ブックマークしたページがここに表示されます</string>
+    <string name="msg_bookmark_removed">ブックマークを削除しました</string>
+    <string name="error_bookmark">ブックマークを変更できませんでした。</string>
+
+    <!-- One page and volume keys (stage 5b) -->
+    <string name="label_view_continuous">連続</string>
+    <string name="label_view_single">1 ページ</string>
+    <string name="label_page_view">ページの表示方法</string>
+    <string name="desc_reading_single">1 ページ表示</string>
+    <string name="label_volume_keys">音量ボタンでページをめくる</string>
+
+    <!-- Cropped margins (stage 5c) -->
+    <string name="label_cut_margins">余白をトリミング</string>
+    <string name="desc_cut_margins">テキストを %1$d%% 拡大</string>
+    <string name="desc_no_margins">このドキュメントにはトリミングできる余白がありません</string>
+    <string name="desc_checking_margins">余白を確認しています…</string>
+
+    <!-- Annotations (stage 6a) -->
+    <string name="tooltip_annotations">注釈</string>
+    <string name="menu_highlight">ハイライト</string>
+    <string name="content_description_close_annotations">注釈を閉じる</string>
+    <string name="content_description_undo">元に戻す</string>
+    <string name="content_description_redo">やり直す</string>
+    <string name="tool_highlighter">蛍光ペン</string>
+    <string name="color_yellow">黄</string>
+    <string name="color_green">緑</string>
+    <string name="color_blue">青</string>
+    <string name="color_pink">ピンク</string>
+    <string name="tooltip_delete">削除</string>
+    <string name="button_save">保存</string>
+    <string name="button_saving">保存しています…</string>
+    <string name="button_save_copy">コピーを保存</string>
+    <string name="msg_annotations_saved">注釈を保存しました</string>
+    <string name="error_annotations_not_saved">注釈を保存できませんでした。元のファイルは変更されていません。</string>
+    <string name="error_annotation_not_changed">注釈を変更できませんでした。</string>
+    <string name="error_not_annotatable">ドキュメントが破損しています。注釈を追加できません。</string>
+    <string name="title_annotate_copy">コピーに注釈を追加しますか？</string>
+    <string name="msg_annotate_copy">このファイルは読み取り専用です。注釈は、選択した場所に保存するコピーに追加できます。元のファイルは変更されません。</string>
+    <string name="button_add_to_copy">コピーに追加</string>
+    <string name="title_signed">署名済みドキュメントを変更しますか？</string>
+    <string name="msg_signed">変更すると、電子署名が無効になる場合があります。注釈をコピーに保存すれば、署名済みの元のファイルは変更されません。</string>
+    <string name="button_change_original">元のファイルを変更</string>
+    <string name="title_original_incomplete">元のファイルを完全に保存できませんでした</string>
+    <string name="msg_original_incomplete">注釈を含むドキュメント全体は、まだアプリ内にあります。コピーとして保存してください。</string>
+    <string name="title_discard_changes">変更を破棄しますか？</string>
+    <string name="desc_discard_annotations">注釈は保存されていません。</string>
+    <string name="button_keep_editing">編集を続ける</string>
+    <string name="button_discard">破棄</string>
+
+    <!-- Annotations (stage 6b) -->
+    <string name="tool_select">選択</string>
+    <string name="tool_pen">ペン</string>
+    <string name="tool_eraser">消しゴム</string>
+    <string name="content_description_size_small">細い</string>
+    <string name="content_description_size_medium">中くらい</string>
+    <string name="content_description_size_large">太い</string>
+    <string name="color_black">黒</string>
+    <string name="color_red">赤</string>
+    <string name="button_delete_all_annotations">すべての注釈を削除</string>
+
+    <!-- Annotations (stage 6c) -->
+    <string name="tool_text">テキスト</string>
+    <string name="label_text_background">背景</string>
+    <string name="tooltip_edit">編集</string>
+    <string name="content_description_text_small">小さいテキスト</string>
+    <string name="content_description_text_medium">中くらいのテキスト</string>
+    <string name="content_description_text_large">大きいテキスト</string>
+
+    <!-- The review before v0.1.0 -->
+    <string name="error_open_elsewhere_failed">別のアプリでファイルを開けませんでした。</string>
+    <string name="desc_no_annotations">注釈を使用するには、ドキュメント用システム コンポーネントの新しいバージョンが必要です。</string>
+
+    <!-- The language of these texts, for dates and numbers (stage 8) -->
+    <string name="app_locale">ja</string>
+    <!-- Parts put together (stage 8) -->
+    <string name="separator_parts">、</string>
+    <string name="value_two_sentences">%1$s%2$s</string>
+    <string name="value_day_time">%1$s %2$s</string>
+</resources>

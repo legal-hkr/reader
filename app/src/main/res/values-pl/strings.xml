@@ -111,7 +111,7 @@
     <string name="desc_reading_screen_on">ekran nie gaśnie</string>
     <string name="label_screen_on">Nie wygaszaj ekranu</string>
     <string name="desc_screen_on">Podczas czytania.</string>
-    <string name="desc_old_component">Ten telefon nie ma nowszego składnika systemu do obsługi dokumentów. Nie można otwierać plików z hasłem, a podwójne stuknięcie nie rozpoznaje kolumn tekstu.</string>
+    <string name="desc_old_component">Ten telefon nie ma nowszego składnika systemu do obsługi dokumentów. Nie można otwierać plików z hasłem, a podwójne dotknięcie nie rozpoznaje kolumn tekstu.</string>
     <string name="title_settings_history">Historia</string>
     <string name="desc_history">Dokumenty: %1$s</string>
     <string name="desc_history_off">Wyłączona</string>
@@ -132,7 +132,7 @@
     <string name="msg_backup_saved"><![CDATA[Zapisano kopię jako <b>%s</b>]]></string>
     <string name="error_backup_write"><![CDATA[Nie udało się zapisać pliku <b>%s</b>.]]></string>
     <string name="error_backup_not_ours"><![CDATA[Plik <b>%s</b> nie jest kopią zapasową tej aplikacji.]]></string>
-    <string name="error_backup_newer">Tę kopię utworzyła nowsza wersja aplikacji. Zaktualizuj aplikację, żeby ją przywrócić.</string>
+    <string name="error_backup_newer">Tę kopię utworzyła nowsza wersja aplikacji. Zaktualizuj aplikację, aby ją przywrócić.</string>
     <string name="error_backup_unreadable"><![CDATA[Nie udało się odczytać pliku <b>%s</b>.]]></string>
     <string name="title_restore_confirm">Przywrócić tę kopię?</string>
     <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – kopia z %2$s, wersja %3$s.]]></string>
@@ -274,4 +274,11 @@
     <!-- The review before v0.1.0 -->
     <string name="error_open_elsewhere_failed">Nie udało się otworzyć pliku w innej aplikacji.</string>
     <string name="desc_no_annotations">Adnotacje wymagają nowszej wersji składnika systemu do obsługi dokumentów.</string>
+
+    <!-- The language of these texts, for dates and numbers (stage 8) -->
+    <string name="app_locale">pl</string>
+    <!-- Parts put together (stage 8) -->
+    <string name="separator_parts">", "</string>
+    <string name="value_two_sentences">%1$s %2$s</string>
+    <string name="value_day_time">%1$s, %2$s</string>
 </resources>

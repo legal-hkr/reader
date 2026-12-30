@@ -2,9 +2,7 @@
 
 package sh.hnet.reader.ui.settings
 
-import android.content.Context
 import android.net.Uri
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +48,9 @@ import sh.hnet.reader.ui.components.RowIcon
 import sh.hnet.reader.ui.components.SettingsDescription
 import sh.hnet.reader.ui.components.SettingsGroup
 import sh.hnet.reader.ui.components.SettingsPage
+import sh.hnet.reader.ui.components.appLocale
 import sh.hnet.reader.ui.components.boldNamesResource
+import sh.hnet.reader.ui.components.formatMoment
 import sh.hnet.reader.ui.components.settingsRowColors
 import sh.hnet.reader.ui.reading.describe
 
@@ -61,13 +61,12 @@ private val BACKUP_MIME_TYPES = arrayOf("application/json", "application/octet-s
 private fun backupFileName(): String = "reader_backup_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.json"
 
 /** "16 Nov 2026, 14:20" in the app's language. */
-private fun backupDate(context: Context, millis: Long): String = DateUtils.formatDateTime(
-    context, millis,
-    DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME,
-)
+@Composable
+private fun backupDate(moment: Instant): String = formatMoment(LocalContext.current, moment, "yMMMd", appLocale())
 
 /** A backup's ISO date as [backupDate], or as written when it can't be read. */
-private fun backupDate(context: Context, iso: String): String = runCatching { backupDate(context, Instant.parse(iso).toEpochMilli()) }.getOrDefault(iso)
+@Composable
+private fun backupDate(iso: String): String = runCatching { Instant.parse(iso) }.getOrNull()?.let { backupDate(it) } ?: iso
 
 /** Restoring from a file: the picker, the check of the picked file, the confirmation with what the file brings, then the restore. Errors come as a snackbar with Show. */
 private class RestoreAction(val pick: () -> Unit)
@@ -121,7 +120,7 @@ private fun rememberRestoreAction(messages: Messages): RestoreAction {
             onDismiss = { pending = null },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(boldNamesResource(R.string.msg_restore_from, picked.fileName, backupDate(context, backup.createdAt), backup.appVersion))
+                Text(boldNamesResource(R.string.msg_restore_from, picked.fileName, backupDate(backup.createdAt), backup.appVersion))
                 Text(stringResource(R.string.msg_restore_replaces))
                 // What that switch does by itself, but there it can be undone
                 if (backup.settings?.history == false) Text(stringResource(R.string.msg_restore_clears_history))
@@ -161,7 +160,7 @@ fun BackupScreen(onBack: () -> Unit, messages: Messages) {
         SettingsDescription(stringResource(R.string.msg_backup_intro))
         SettingsGroup {
             row { shapes ->
-                CreateBackupRow(shapes, saving, lastBackup?.let { stringResource(R.string.label_last_backup, backupDate(context, it)) } ?: stringResource(R.string.label_no_backup)) {
+                CreateBackupRow(shapes, saving, lastBackup?.let { stringResource(R.string.label_last_backup, backupDate(Instant.ofEpochMilli(it))) } ?: stringResource(R.string.label_no_backup)) {
                     create.launch(backupFileName())
                 }
             }

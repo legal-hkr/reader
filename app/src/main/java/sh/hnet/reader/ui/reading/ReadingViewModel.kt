@@ -107,7 +107,7 @@ sealed interface ReadingMessage {
 enum class AnnotatingQuestion { READ_ONLY, SIGNED }
 
 /** What the Details sheet shows (SPEC §6.11); what the file doesn't say is null. */
-class DocumentDetails(val fileName: String?, val info: DocumentInfo, val pageCount: Int, val paper: String?, val size: Long, val openedFrom: String?)
+class DocumentDetails(val fileName: String?, val info: DocumentInfo, val pageCount: Int, val paper: List<String>?, val size: Long, val openedFrom: String?)
 
 /** One document on the reading screen: opened once, kept through a turn; after the process was ended, opened again at the place it was at. */
 class ReadingViewModel(private val app: ReaderApplication, address: Uri, private val handle: SavedStateHandle) : ViewModel() {

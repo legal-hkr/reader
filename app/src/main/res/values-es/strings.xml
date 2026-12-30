@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lector</string>
+    <string name="content_description_back">Atrás</string>
+    <string name="title_settings">Ajustes</string>
+    <string name="title_settings_about">Información</string>
+    <string name="label_version_value">Versión %s</string>
+    <string name="button_cancel">Cancelar</string>
+    <string name="msg_about_privacy">La app no tiene acceso a Internet y solo ve los archivos abiertos en ella. Sin cuenta, sin analíticas, sin otros servicios.</string>
+    <string name="label_licenses">Licencias de código abierto</string>
+    <string name="desc_licenses">Componentes de código abierto que usa la app</string>
+    <string name="label_apache_license">Apache License 2.0</string>
+    <string name="label_bsd_license">BSD 3-Clause License</string>
+    <string name="button_close">Cerrar</string>
+    <string name="title_settings_group_app">Aplicación</string>
+    <string name="title_settings_group_data">Datos</string>
+    <string name="title_settings_language">Idioma</string>
+    <string name="language_system_default">Predeterminado del sistema</string>
+    <string name="title_settings_reset">Restablecer</string>
+    <string name="desc_settings_reset_row">Los archivos no cambian</string>
+    <string name="desc_settings_reset">Todos los ajustes vuelven a sus valores predeterminados y la app usa el idioma del sistema. Los archivos no cambian.</string>
+    <string name="button_restore_defaults">Restaurar valores predeterminados</string>
+    <string name="title_confirm_restore_defaults">¿Restaurar los valores predeterminados?</string>
+    <string name="msg_confirm_restore_defaults">Todos los ajustes volverán a sus valores predeterminados y la app usará el idioma del sistema. Los archivos no cambiarán.</string>
+    <string name="button_restore">Restaurar</string>
+    <string name="msg_defaults_restored">Valores predeterminados restaurados</string>
+    <string name="title_about_license">Licencia</string>
+    <string name="msg_license_english_only">Solo el texto original en inglés es jurídicamente vinculante.</string>
+    <string name="title_about_source">Código fuente</string>
+    <string name="msg_no_browser">No hay ninguna app para abrir el enlace</string>
+    <string name="whats_new_title">Novedades</string>
+    <string name="whats_new_badge">Nuevo</string>
+    <plurals name="whats_new_row_supporting">
+        <item quantity="one">Versión %1$s, %2$d cambio</item>
+        <item quantity="many">Versión %1$s, %2$d cambios</item>
+        <item quantity="other">Versión %1$s, %2$d cambios</item>
+    </plurals>
+    <string name="whats_new_updated_snackbar">Actualizada a la versión %1$s</string>
+    <!-- Reading (stage 1a) -->
+    <string name="button_open_file">Abrir un archivo</string>
+    <string name="label_page_of">Página %1$d de %2$d</string>
+    <string name="title_cannot_open">No se puede abrir el archivo</string>
+    <string name="msg_page_not_drawn">No se puede mostrar la página %1$d</string>
+    <string name="button_show">Mostrar</string>
+    <string name="button_copy">Copiar</string>
+    <string name="msg_copied">Copiado</string>
+
+    <!-- Passwords, errors, More and Details (stage 1b) -->
+    <string name="title_password">Introduce la contraseña</string>
+    <string name="msg_password"><![CDATA[El archivo <b>%1$s</b> está protegido con contraseña.]]></string>
+    <string name="hint_password">Contraseña</string>
+    <string name="content_description_show_password">Mostrar contraseña</string>
+    <string name="content_description_hide_password">Ocultar contraseña</string>
+    <string name="error_wrong_password">Contraseña incorrecta</string>
+    <string name="button_open">Abrir</string>
+    <string name="error_damaged">El archivo está dañado.</string>
+    <string name="error_empty">El archivo está vacío.</string>
+    <string name="error_not_supported">La app no admite archivos de este tipo.</string>
+    <string name="error_protection_unknown">El archivo tiene un tipo de protección que el sistema no admite.</string>
+    <string name="error_protected_djvu">El archivo está cifrado. La app no admite este tipo de archivos.</string>
+    <string name="error_in_parts">El documento está dividido en muchos archivos y este solo contiene la lista. La app abre documentos guardados en un único archivo.</string>
+    <string name="error_password_unsupported">El archivo está protegido con contraseña. Este teléfono no puede abrir este tipo de archivos.</string>
+    <string name="error_access_ended">El acceso al archivo ha caducado. Vuelve a abrirlo en la app de la que procede o elige un archivo del teléfono.</string>
+    <string name="error_file_went_away">El archivo ya no está disponible.</string>
+    <string name="button_choose_file">Elegir un archivo</string>
+    <string name="tooltip_more">Más</string>
+    <string name="menu_save_copy">Guardar una copia</string>
+    <string name="menu_share">Compartir</string>
+    <string name="menu_open_elsewhere">Abrir en otra app</string>
+    <string name="menu_details">Detalles</string>
+    <string name="status_saving_copy">Guardando una copia…</string>
+    <string name="msg_copy_saved">Copia guardada</string>
+    <string name="error_copy_not_saved">No se ha podido guardar la copia.</string>
+    <string name="error_share_failed">No se ha podido compartir el archivo.</string>
+    <string name="error_no_other_app">Ninguna otra app abre este archivo.</string>
+    <string name="label_file_name">Nombre del archivo</string>
+    <string name="label_title">Título</string>
+    <string name="label_author">Autor</string>
+    <string name="label_page_count">Páginas</string>
+    <string name="value_page_count">%1$s (%2$s)</string>
+    <string name="label_size">Tamaño</string>
+    <string name="label_created">Creado</string>
+    <string name="label_changed">Modificado</string>
+    <string name="label_opened_from">Abierto desde</string>
+
+    <!-- The start screen, History, Reading and Backup (stage 2a) -->
+    <string name="label_continue_reading">Seguir leyendo</string>
+    <string name="title_earlier">Anteriores</string>
+    <string name="label_page_of_when">Página %1$d de %2$d, %3$s</string>
+    <string name="label_pages_when">Páginas: %1$d, %2$s</string>
+    <string name="label_day_today">hoy</string>
+    <string name="label_day_yesterday">ayer</string>
+    <string name="label_file_unavailable_when">Archivo no disponible, %1$s</string>
+    <string name="label_remove_from_history">Quitar del historial</string>
+    <string name="msg_removed_from_history">Quitado del historial</string>
+    <string name="button_undo">Deshacer</string>
+    <string name="title_file_gone">El archivo no está ahí</string>
+    <string name="msg_file_gone"><![CDATA[El archivo <b>%1$s</b> se ha eliminado o movido, o está en una tarjeta de memoria extraída. Si está en otro lugar, localízalo. Se conservará la posición de lectura.]]></string>
+    <string name="button_locate_file">Localizar el archivo</string>
+    <string name="button_clear_history">Borrar historial</string>
+    <string name="title_clear_history">¿Borrar el historial?</string>
+    <string name="msg_clear_history">Se borrarán la lista de documentos (%1$s), las posiciones de lectura y los marcadores. Los archivos no cambiarán.</string>
+    <string name="button_clear">Borrar</string>
+    <string name="msg_empty_history">Aquí aparecerán los documentos abiertos recientemente</string>
+    <string name="msg_history_off">El historial está desactivado</string>
+    <string name="error_history">No se ha podido cambiar el historial.</string>
+    <string name="error_setting_not_saved">No se ha podido guardar el ajuste.</string>
+    <string name="title_settings_reading">Lectura</string>
+    <string name="desc_reading_continuous">Vista continua</string>
+    <string name="desc_reading_screen_on">pantalla siempre encendida</string>
+    <string name="label_screen_on">Mantener la pantalla encendida</string>
+    <string name="desc_screen_on">Durante la lectura.</string>
+    <string name="desc_old_component">Este teléfono no tiene el componente del sistema más reciente para documentos. No se pueden abrir archivos protegidos con contraseña y el doble toque no detecta columnas de texto.</string>
+    <string name="title_settings_history">Historial</string>
+    <string name="desc_history">Documentos: %1$s</string>
+    <string name="desc_history_off">Desactivado</string>
+    <string name="label_remember_documents">Recordar documentos</string>
+    <string name="desc_remember_documents">La lista de documentos abiertos, las posiciones de lectura y los marcadores. Solo en este teléfono.</string>
+    <string name="msg_history_turned_off">Historial desactivado y borrado</string>
+    <string name="desc_reset_history">La lista de documentos, las posiciones de lectura y los marcadores no cambian.</string>
+    <string name="msg_reset_history">La lista de documentos, las posiciones de lectura y los marcadores no cambiarán.</string>
+    <string name="title_backup">Copia de seguridad</string>
+    <string name="desc_backup_row">Ajustes en un archivo JSON</string>
+    <string name="msg_backup_intro">La copia incluye los ajustes de la app. No incluye el historial, las posiciones de lectura ni los marcadores, porque el acceso a los archivos no se puede transferir a otro teléfono.</string>
+    <string name="label_create_backup">Crear copia de seguridad</string>
+    <string name="label_last_backup">Última copia: %s</string>
+    <string name="label_no_backup">Aún no hay ninguna copia</string>
+    <string name="label_saving_backup">Guardando…</string>
+    <string name="label_restore_backup">Restaurar desde una copia</string>
+    <string name="desc_restore_backup">Sustituye los ajustes</string>
+    <string name="msg_backup_saved"><![CDATA[Copia guardada como <b>%s</b>]]></string>
+    <string name="error_backup_write"><![CDATA[No se ha podido escribir <b>%s</b>.]]></string>
+    <string name="error_backup_not_ours"><![CDATA[<b>%s</b> no es una copia de seguridad de esta app.]]></string>
+    <string name="error_backup_newer">Esta copia se creó con una versión más reciente de la app. Actualiza la app para restaurarla.</string>
+    <string name="error_backup_unreadable"><![CDATA[No se ha podido leer <b>%s</b>.]]></string>
+    <string name="title_restore_confirm">¿Restaurar esta copia?</string>
+    <string name="msg_restore_from"><![CDATA[<b>%1$s</b> – creada el %2$s con la versión %3$s.]]></string>
+    <string name="msg_restore_replaces">Se sustituirán los ajustes actuales.</string>
+    <string name="msg_restore_clears_history">El historial se desactivará y se borrará.</string>
+    <string name="msg_restored">Ajustes restaurados</string>
+    <string name="error_restore">No se ha podido restaurar la copia.</string>
+
+    <!-- Fast scroller, Go to page, Print and the screen time (stage 2b) -->
+    <string name="label_number_of">%1$d de %2$d</string>
+    <string name="title_go_to_page">Ir a la página</string>
+    <string name="hint_page_range">Página (1–%1$d)</string>
+    <string name="error_page_range">Páginas de este documento: %1$d</string>
+    <string name="button_go">Ir</string>
+    <string name="menu_print">Imprimir</string>
+    <string name="error_print">No se ha podido imprimir el archivo.</string>
+    <string name="label_screen_on_time">Tiempo desde el último toque</string>
+    <string name="value_minutes">%1$d min</string>
+
+    <!-- Contents, page previews, links and jumps (stage 3a) -->
+    <string name="tooltip_contents">Índice y páginas</string>
+    <string name="label_contents">Índice</string>
+    <string name="label_pages">Páginas</string>
+    <string name="msg_no_contents">Este documento no tiene índice</string>
+    <string name="content_description_expand">Desplegar</string>
+    <string name="content_description_collapse">Contraer</string>
+    <string name="label_page">Página %1$d</string>
+    <string name="button_jump_back">Volver</string>
+    <string name="title_open_browser">¿Abrir en el navegador?</string>
+    <string name="title_open_other_app">¿Abrir en otra app?</string>
+    <string name="button_copy_address">Copiar dirección</string>
+    <string name="error_link_not_opened">La app no abre enlaces de este tipo.</string>
+
+    <!-- Dark pages and View (stage 3b) -->
+    <string name="title_view">Vista</string>
+    <string name="label_dark_pages">Páginas oscuras</string>
+    <string name="desc_dark_pages">El papel claro se vuelve oscuro</string>
+    <string name="desc_view_scope">Solo se aplica a este documento.</string>
+    <string name="desc_reading_dark">páginas oscuras</string>
+    <string name="desc_dark_pages_all">En todos los documentos, salvo que se indique otra cosa en «Vista».</string>
+
+    <!-- The strip of pages beside the page (stage 3b) -->
+    <string name="tooltip_pages_beside">Mostrar junto a la página</string>
+    <string name="content_description_close_previews">Cerrar las vistas previas de las páginas</string>
+
+    <!-- Selected text (stage 4a) -->
+    <string name="menu_select_page">Seleccionar toda la página</string>
+    <string name="error_text_not_passed">No se ha podido enviar el texto.</string>
+    <string name="msg_page_is_picture">Esta página es una imagen. No tiene texto que seleccionar.</string>
+
+    <!-- Search (stage 4b) -->
+    <string name="tooltip_search">Buscar</string>
+    <string name="hint_search_document">Buscar en el documento</string>
+    <string name="content_description_close_search">Cerrar la búsqueda</string>
+    <string name="content_description_clear_search">Borrar</string>
+    <string name="tooltip_previous_match">Resultado anterior</string>
+    <string name="tooltip_next_match">Resultado siguiente</string>
+    <string name="tooltip_results">Lista de resultados</string>
+    <string name="title_results">Resultados (%1$d)</string>
+    <string name="msg_no_matches">Sin resultados</string>
+    <string name="msg_no_matches_pictures">Sin resultados. Páginas sin texto: %1$d.</string>
+    <string name="msg_scan_no_search">Este documento es un escaneo. No tiene texto en el que buscar.</string>
+    <string name="menu_search_document">Buscar en el documento</string>
+    <string name="desc_old_component_text">Tampoco funcionan la búsqueda ni la selección de texto.</string>
+
+    <!-- Bookmarks (stage 5a) -->
+    <string name="label_bookmarks">Marcadores</string>
+    <string name="content_description_bookmark_add">Añadir marcador</string>
+    <string name="content_description_bookmark_remove">Quitar marcador</string>
+    <string name="content_description_bookmark_on_page">Marcador en esta página</string>
+    <string name="msg_no_bookmarks">Aquí aparecerán las páginas con marcador</string>
+    <string name="msg_bookmark_removed">Marcador quitado</string>
+    <string name="error_bookmark">No se ha podido cambiar el marcador.</string>
+
+    <!-- One page and volume keys (stage 5b) -->
+    <string name="label_view_continuous">Continua</string>
+    <string name="label_view_single">Una página</string>
+    <string name="label_page_view">Vista de páginas</string>
+    <string name="desc_reading_single">Vista de una página</string>
+    <string name="label_volume_keys">Pasar páginas con los botones de volumen</string>
+
+    <!-- Cropped margins (stage 5c) -->
+    <string name="label_cut_margins">Recortar márgenes</string>
+    <string name="desc_cut_margins">Texto un %1$d %% más grande</string>
+    <string name="desc_no_margins">Este documento no tiene márgenes que recortar</string>
+    <string name="desc_checking_margins">Comprobando los márgenes…</string>
+
+    <!-- Annotations (stage 6a) -->
+    <string name="tooltip_annotations">Anotaciones</string>
+    <string name="menu_highlight">Resaltar</string>
+    <string name="content_description_close_annotations">Cerrar las anotaciones</string>
+    <string name="content_description_undo">Deshacer</string>
+    <string name="content_description_redo">Rehacer</string>
+    <string name="tool_highlighter">Resaltador</string>
+    <string name="color_yellow">Amarillo</string>
+    <string name="color_green">Verde</string>
+    <string name="color_blue">Azul</string>
+    <string name="color_pink">Rosa</string>
+    <string name="tooltip_delete">Eliminar</string>
+    <string name="button_save">Guardar</string>
+    <string name="button_saving">Guardando…</string>
+    <string name="button_save_copy">Guardar una copia</string>
+    <string name="msg_annotations_saved">Anotaciones guardadas</string>
+    <string name="error_annotations_not_saved">No se han podido guardar las anotaciones. El original no ha cambiado.</string>
+    <string name="error_annotation_not_changed">No se ha podido cambiar la anotación.</string>
+    <string name="error_not_annotatable">El documento está dañado. No se pueden añadir anotaciones.</string>
+    <string name="title_annotate_copy">¿Añadir las anotaciones a una copia?</string>
+    <string name="msg_annotate_copy">Este archivo es de solo lectura. Puedes guardar las anotaciones en una copia, en la ubicación que elijas. El original no cambiará.</string>
+    <string name="button_add_to_copy">Añadir a una copia</string>
+    <string name="title_signed">¿Modificar un documento firmado?</string>
+    <string name="msg_signed">Tras un cambio, la firma electrónica puede dejar de ser válida. Puedes guardar las anotaciones en una copia y dejar el original firmado sin cambios.</string>
+    <string name="button_change_original">Modificar el original</string>
+    <string name="title_original_incomplete">El original no se ha guardado por completo</string>
+    <string name="msg_original_incomplete">El documento completo con las anotaciones sigue en la app. Guárdalo como copia.</string>
+    <string name="title_discard_changes">¿Descartar los cambios?</string>
+    <string name="desc_discard_annotations">Las anotaciones no se han guardado.</string>
+    <string name="button_keep_editing">Seguir editando</string>
+    <string name="button_discard">Descartar</string>
+
+    <!-- Annotations (stage 6b) -->
+    <string name="tool_select">Selección</string>
+    <string name="tool_pen">Bolígrafo</string>
+    <string name="tool_eraser">Goma</string>
+    <string name="content_description_size_small">Fino</string>
+    <string name="content_description_size_medium">Medio</string>
+    <string name="content_description_size_large">Grueso</string>
+    <string name="color_black">Negro</string>
+    <string name="color_red">Rojo</string>
+    <string name="button_delete_all_annotations">Eliminar todas las anotaciones</string>
+
+    <!-- Annotations (stage 6c) -->
+    <string name="tool_text">Texto</string>
+    <string name="label_text_background">Fondo</string>
+    <string name="tooltip_edit">Editar</string>
+    <string name="content_description_text_small">Texto pequeño</string>
+    <string name="content_description_text_medium">Texto mediano</string>
+    <string name="content_description_text_large">Texto grande</string>
+
+    <!-- The review before v0.1.0 -->
+    <string name="error_open_elsewhere_failed">No se ha podido abrir el archivo en otra app.</string>
+    <string name="desc_no_annotations">Las anotaciones requieren una versión más reciente del componente del sistema para documentos.</string>
+
+    <!-- The language of these texts, for dates and numbers (stage 8) -->
+    <string name="app_locale">es</string>
+    <!-- Parts put together (stage 8) -->
+    <string name="separator_parts">", "</string>
+    <string name="value_two_sentences">%1$s %2$s</string>
+    <string name="value_day_time">%1$s, %2$s</string>
+</resources>

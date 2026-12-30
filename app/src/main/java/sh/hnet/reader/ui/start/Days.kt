@@ -2,7 +2,6 @@ package sh.hnet.reader.ui.start
 
 import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import java.time.Instant
 import java.time.LocalDate
@@ -11,6 +10,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import sh.hnet.reader.R
+import sh.hnet.reader.ui.components.appLocale
 
 /** How a day is said in the history (SPEC §6.1.1). */
 enum class DayName { TODAY, YESTERDAY, WEEKDAY, DATE, DATE_WITH_YEAR }
@@ -30,7 +30,7 @@ fun dayName(day: LocalDate, today: LocalDate): DayName {
 /** The day of a moment, as it stands inside a sentence: "yesterday", "Monday", "December 19". */
 @Composable
 fun dayText(millis: Long, today: LocalDate): String {
-    val locale = LocalConfiguration.current.locales[0]
+    val locale = appLocale()
     val day = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
     return when (dayName(day, today)) {
         DayName.TODAY -> stringResource(R.string.label_day_today)
