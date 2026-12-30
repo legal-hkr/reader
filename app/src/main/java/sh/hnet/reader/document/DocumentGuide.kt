@@ -92,7 +92,7 @@ class PdfDocumentGuide(private val file: DocumentFile, password: String?, privat
     }
 }
 
-/** That of a DjVu, on a thread at a time of its own; it can't be printed yet (stage 7d). [file] is this one's own, closed with it; [scope] outlives the screen: closing waits for what is being read. */
+/** That of a DjVu, on a thread at a time of its own. [file] is this one's own, closed with it; [scope] outlives the screen: closing waits for what is being read. */
 class DjvuDocumentGuide(private val file: DocumentFile, private val scope: CoroutineScope) : DocumentGuide {
     private val reading = Dispatchers.IO.limitedParallelism(1)
     private val guide by lazy(LazyThreadSafetyMode.NONE) { DjvuGuide(DjvuFile.read(file)) }
@@ -110,7 +110,8 @@ class DjvuDocumentGuide(private val file: DocumentFile, private val scope: Corou
         }
     }
 
-    override suspend fun mayPrint(): Boolean = false
+    /** The format knows no ban. */
+    override suspend fun mayPrint(): Boolean = true
 
     override suspend fun info(): DocumentInfo = read { info() } ?: DocumentInfo()
 

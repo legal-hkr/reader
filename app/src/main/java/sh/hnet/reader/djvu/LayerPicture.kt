@@ -20,6 +20,12 @@ internal class LayerPicture private constructor(val width: Int, val height: Int,
     /** About how much memory it takes. */
     val bytes: Long get() = (waves?.bytes ?: 0) + chunks.sumOf { it.size.toLong() } + (made?.let { 4L * it.colors.size } ?: 0)
 
+    /** How many of the page's pixels one of the picture's stands for: the same whole number both ways, when there is one that fits. */
+    fun step(info: DjvuInfo): Pair<Double, Double> {
+        for (step in 1..MOST_STEP) if ((info.width + step - 1) / step == width && (info.height + step - 1) / step == height) return step.toDouble() to step.toDouble()
+        return info.width.toDouble() / width to info.height.toDouble() / height
+    }
+
     /** Makes the picture finer with its next chunk; false when there is none. */
     fun refine(): Boolean {
         waves?.add(chunks.removeFirstOrNull() ?: return false) ?: return false
@@ -46,6 +52,7 @@ internal class LayerPicture private constructor(val width: Int, val height: Int,
     private companion object {
         /** An A4 page at 300 dots per inch, all of it a photograph, is the largest one shown with all its pixels; those above it at half their size, or the memory of a phone wouldn't do. */
         const val MOST_PIXELS = 10_000_000L
+        const val MOST_STEP = 12
 
         fun Pixels.tuned(tones: IntArray?): Pixels {
             if (tones != null) for (i in colors.indices) colors[i] = tuned(colors[i], tones)

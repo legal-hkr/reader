@@ -1,5 +1,7 @@
 package sh.hnet.reader.structure
 
+import java.io.IOException
+
 /** A file read at any place in it. */
 interface ByteSource {
     val size: Long
@@ -72,6 +74,13 @@ class PdfInput(private val source: ByteSource) {
 /** The first [size] bytes of another source. */
 class BeginningSource(private val source: ByteSource, override val size: Long) : ByteSource {
     override fun read(buffer: ByteArray, at: Long): Int = if (at >= size) 0 else source.read(buffer, at).coerceAtMost((size - at).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+}
+
+/** A file that fails when it ends before the size it had: where a missing part would look like a damaged one, and nobody would be told. */
+class WholeSource(private val source: ByteSource) : ByteSource {
+    override val size: Long = source.size
+
+    override fun read(buffer: ByteArray, at: Long): Int = source.read(buffer, at).also { if (it <= 0 && at < size && buffer.isNotEmpty()) throw IOException("The file ended after $at of $size bytes") }
 }
 
 /** A file held in memory: an object stream, a test. */

@@ -1,5 +1,7 @@
 package sh.hnet.reader.djvu
 
+import kotlin.math.max
+import kotlin.math.min
 import sh.hnet.reader.structure.ByteSource
 import sh.hnet.reader.structure.PdfInput
 
@@ -8,6 +10,14 @@ class DjvuInfo(val width: Int, val height: Int, val resolution: Int, val gamma: 
     /** The page's size as it is shown, in the pixels it was scanned in. */
     val shownWidth: Int get() = if (turns % 2 == 1) height else width
     val shownHeight: Int get() = if (turns % 2 == 1) width else height
+
+    /** Points to a pixel. Many files have a wrong resolution: no page is taken for a smaller one than an A4, unless it has too few pixels for that. */
+    internal val scale: Double get() = min(1.0, max(72.0 / resolution, USUAL_SIDE / max(width, height)))
+
+    private companion object {
+        /** An A4's longer side in points. */
+        const val USUAL_SIDE = 842.0
+    }
 }
 
 /**

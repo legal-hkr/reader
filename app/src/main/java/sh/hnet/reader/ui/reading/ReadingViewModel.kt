@@ -424,7 +424,9 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val document = (state as? ReadingState.Ready)?.document ?: return null
         // The system takes no empty name, and some apps give none
         val name = listOf(fileName, uri.lastPathSegment).firstOrNull { !it.isNullOrBlank() } ?: app.getString(R.string.app_name)
-        return DocumentPrinter(app.files, file?.copy() ?: return null, password, name, document.pageCount, app.appScope)
+        // Saved as a file from there it is a PDF
+        val printed = if (format == DocumentFormat.PDF) name else name.withoutExtension(listOf(format)) + DocumentFormat.PDF.extensions.first()
+        return DocumentPrinter(app.files, file?.copy() ?: return null, format, password, printed, document.pageCount, app.appScope)
     }
 
     fun unlock(password: String) {

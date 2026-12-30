@@ -54,7 +54,7 @@ class PagePainter {
 
     /** A picture that covers the page, or a part of the page, at another size: each pixel the mean of those around it, the nearer ones counting more. */
     private fun spread(info: DjvuInfo, picture: LayerPicture, into: IntArray, wide: Int, high: Int, pageWidth: Int, pageHeight: Int, left: Int, top: Int) {
-        val step = step(info, picture)
+        val step = picture.step(info)
         val across = info.width / (pageWidth * step.first)
         val down = info.height / (pageHeight * step.second)
         val (pixels, reduction) = picture.at(minOf(across, down))
@@ -119,12 +119,6 @@ class PagePainter {
             }
         }
         for (x in 0 until wide) into[to + x] = color(redBlue[x], green[x])
-    }
-
-    /** How many of the page's pixels one of the picture's stands for: the same whole number both ways, when there is one that fits. */
-    private fun step(info: DjvuInfo, picture: LayerPicture): Pair<Double, Double> {
-        for (step in 1..MOST_STEP) if ((info.width + step - 1) / step == picture.width && (info.height + step - 1) / step == picture.height) return step.toDouble() to step.toDouble()
-        return info.width.toDouble() / picture.width to info.height.toDouble() / picture.height
     }
 
     /** For each of [count] pixels in a row, which of the [size] ones of a picture it is made of, [most] at the most, and how much of each, 256 together. */
@@ -290,7 +284,6 @@ class PagePainter {
 
     private companion object {
         const val WHITE = -1
-        const val MOST_STEP = 12
 
         /** This array, or a larger one when it is too small; what it holds is lost then. */
         fun IntArray.atLeast(size: Int): IntArray = if (this.size >= size) this else IntArray(size)

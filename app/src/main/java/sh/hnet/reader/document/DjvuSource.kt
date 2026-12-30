@@ -3,15 +3,19 @@ package sh.hnet.reader.document
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.ParcelFileDescriptor
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import sh.hnet.reader.djvu.DecodedPages
 import sh.hnet.reader.djvu.DjvuFile
 import sh.hnet.reader.djvu.DjvuFormatException
+import sh.hnet.reader.djvu.DjvuPrint
 import sh.hnet.reader.djvu.PageDecoder
 import sh.hnet.reader.djvu.TextLayer
 import sh.hnet.reader.pages.Pixels
+import sh.hnet.reader.structure.WholeSource
 import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.Extract
 import sh.hnet.reader.text.SearchQuery
@@ -27,6 +31,39 @@ fun openDjvu(file: DocumentFile): DocumentSource {
         // Also when there is no memory for its directory
         own.close()
         throw e
+    }
+}
+
+/** What the system's print page gets of a DjVu; [file] stays the caller's. Throws a [DjvuFormatException] when it can't be read. Should another app make the file shorter meanwhile, the printing fails: pages without what is missing would come out as if they were whole. */
+fun printDjvu(file: DocumentFile): DjvuPrint = DjvuPrint(PageDecoder(DjvuFile.read(WholeSource(file)), helpers, ::readJpeg)::decode, ::writeJpeg)
+
+/** Two threads that help with the parts of a page, the same for all documents; without work they go away. */
+private val helpers by lazy { ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "djvu").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) } }
+
+/** As many pixels as the decoder shows of any picture. */
+private const val MOST_PIXELS = 10_000_000L
+
+/** At this one a scan printed on paper shows no trace of the packing. */
+private const val JPEG_QUALITY = 90
+
+/** Null for what isn't a picture the system knows. */
+private fun readJpeg(bytes: ByteArray): Pixels? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (options.outWidth.toLong() * options.outHeight / options.inSampleSize / options.inSampleSize > MOST_PIXELS) options.inSampleSize *= 2
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    return bitmap.pixels().also { bitmap.recycle() }
+}
+
+private fun writeJpeg(pixels: Pixels): ByteArray {
+    val bitmap = Bitmap.createBitmap(pixels.colors, pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
+    try {
+        return ByteArrayOutputStream().also { if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) throw IOException("The picture of a page couldn't be packed") }.toByteArray()
+    } finally {
+        bitmap.recycle()
     }
 }
 
@@ -109,25 +146,7 @@ private class DjvuSource(private val file: DocumentFile, private val document: D
     }
 
     private companion object {
-        /** Two threads that help with the parts of a page, the same for all documents; without work they go away. */
-        val helpers by lazy { ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "djvu").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) } }
-
         /** Bytes of the pages kept: eight or more of a magazine, or two that are photographs all over. */
         val limit: Long get() = (Runtime.getRuntime().maxMemory() / 3).coerceAtMost(96L shl 20)
-
-        /** As many pixels as the decoder shows of any picture. */
-        const val MOST_PIXELS = 10_000_000L
-
-        /** Null for what isn't a picture the system knows. */
-        fun readJpeg(bytes: ByteArray): Pixels? {
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) return null
-            options.inJustDecodeBounds = false
-            options.inSampleSize = 1
-            while (options.outWidth.toLong() * options.outHeight / options.inSampleSize / options.inSampleSize > MOST_PIXELS) options.inSampleSize *= 2
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-            return bitmap.pixels().also { bitmap.recycle() }
-        }
     }
 }

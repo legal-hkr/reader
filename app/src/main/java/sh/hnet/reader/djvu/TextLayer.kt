@@ -83,8 +83,6 @@ class TextLayer internal constructor(val width: Int, val height: Int, lines: Lis
     }
 
     companion object {
-        /** An A4's longer side in points. */
-        private const val USUAL_SIDE = 842.0
         private const val MOST_BYTES = 4 shl 20
 
         /** Signs at a line's end that say the word goes on; programs that recognize text have their own. */
@@ -96,8 +94,7 @@ class TextLayer internal constructor(val width: Int, val height: Int, lines: Lis
             val chunk = content.first("TXTz") ?: content.first("TXTa") ?: return null
             val bytes = file.bytes(chunk).let { if (chunk.id == "TXTz") Bzz.unpack(it, most = MOST_BYTES) else it }
             val info = file.info(page)
-            // Many files have a wrong resolution: no page is taken for a smaller one than an A4, or its letters would be only a few units high
-            val scale = min(1.0, max(72.0 / info.resolution, USUAL_SIDE / max(info.width, info.height)))
+            val scale = info.scale
             val lines = TextReader(bytes, info, scale).lines()
             return if (lines.isEmpty()) null else TextLayer((info.shownWidth * scale).roundToInt().coerceAtLeast(1), (info.shownHeight * scale).roundToInt().coerceAtLeast(1), lines)
         }
