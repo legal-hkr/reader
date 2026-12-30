@@ -10,10 +10,13 @@ import sh.hnet.reader.djvu.DecodedPages
 import sh.hnet.reader.djvu.DjvuFile
 import sh.hnet.reader.djvu.DjvuFormatException
 import sh.hnet.reader.djvu.PageDecoder
+import sh.hnet.reader.djvu.TextLayer
 import sh.hnet.reader.pages.Pixels
 import sh.hnet.reader.text.Box
 import sh.hnet.reader.text.Extract
 import sh.hnet.reader.text.SearchQuery
+import sh.hnet.reader.text.extract
+import sh.hnet.reader.text.letterEdges
 
 /** A DjVu drawn by the app's own decoder (LOGIKA §5j). [file] stays open and the caller's. Throws a [DjvuFormatException] when it can't be read. */
 fun openDjvu(file: DocumentFile): DocumentSource {
@@ -30,6 +33,11 @@ fun openDjvu(file: DocumentFile): DocumentSource {
 private class DjvuSource(private val file: DocumentFile, private val document: DjvuFile) : DocumentSource {
     private val pages = DecodedPages(PageDecoder(document, helpers, ::readJpeg), limit)
     private var pixels = IntArray(0)
+
+    // The text used last: a search or a selection asks for the same page many times
+    private var read: ReadText? = null
+
+    private class ReadText(val page: Int, val layer: TextLayer?)
 
     override val format: DocumentFormat get() = DocumentFormat.DJVU
     override val pageCount: Int get() = document.pageCount
@@ -54,23 +62,43 @@ private class DjvuSource(private val file: DocumentFile, private val document: D
     override fun trim() {
         pages.clear()
         pixels = IntArray(0)
+        read = null
     }
-
-    // The text of a page isn't read yet (stage 7c): every page is taken for a scan
 
     override val givesText: Boolean get() = true
 
-    override fun lines(page: Int): List<Box> = emptyList()
+    /** The text of a page; null in a scan nobody has put any under, and where it can't be read. */
+    private fun layer(page: Int): TextLayer? {
+        read?.takeIf { it.page == page }?.let { return it.layer }
+        val layer = try {
+            TextLayer.read(document, page)
+        } catch (_: DjvuFormatException) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+        read = ReadText(page, layer)
+        return layer
+    }
 
-    override fun text(page: Int): Sequence<PageText?> = sequenceOf(PageText(size(page), emptyList()))
+    private fun textSize(page: Int): PageSize = layer(page)?.let { PageSize(it.width, it.height) } ?: size(page)
 
-    override fun letters(page: Int, from: Int, count: Int): IntArray? = null
+    /** In the page's pixels, as everything beside its text. */
+    override fun lines(page: Int): List<Box> {
+        val layer = layer(page) ?: return emptyList()
+        val size = size(page)
+        return layer.lines.map { Box(it.left * size.width / layer.width, it.top * size.height / layer.height, it.right * size.width / layer.width, it.bottom * size.height / layer.height) }
+    }
 
-    override fun find(page: Int, query: SearchQuery): PageMatches = PageMatches(size(page), emptyList())
+    override fun text(page: Int): Sequence<PageText?> = sequence { yield(PageText(textSize(page), layer(page)?.words.orEmpty())) }
 
-    override fun hasText(page: Int): Boolean = false
+    override fun letters(page: Int, from: Int, count: Int): IntArray? = layer(page)?.let { letterEdges(it.letters(from, count)) }
 
-    override fun extract(page: Int, start: Int, query: SearchQuery): Extract = throw UnsupportedOperationException("No text was found here")
+    override fun find(page: Int, query: SearchQuery): PageMatches = PageMatches(textSize(page), layer(page)?.let { query.find(it::find) }.orEmpty())
+
+    override fun hasText(page: Int): Boolean = layer(page) != null
+
+    override fun extract(page: Int, start: Int, query: SearchQuery): Extract = extract(start, find(page, query).all.firstOrNull { it.start == start }?.end, query) { from, until -> layer(page)?.text(from, until).orEmpty() }
 
     // It has no password to begin with
     override fun writeWithoutPassword(target: ParcelFileDescriptor) = target.use { throw UnsupportedOperationException("No passwords in a DjVu") }

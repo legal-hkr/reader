@@ -3,8 +3,8 @@ package sh.hnet.reader.text
 import java.text.Normalizer
 import java.util.Locale
 
-/** Something found on a page: the index of its first character there and a box for each line it takes. */
-class Found(val start: Int, val boxes: List<Box>)
+/** Something found on a page: the index of its first character there, a box for each line it takes, and the index after its last character; the system doesn't say that one. */
+class Found(val start: Int, val boxes: List<Box>, val end: Int? = null)
 
 /**
  * What is searched for (LOGIKA §5g). The system leaves out case and diacritics by itself, takes a line's end for a space and finds a word broken there. But to it ł is no l, and an apostrophe on a keyboard is another one than in print: so it is asked for several spellings.

@@ -12,10 +12,10 @@ import sh.hnet.reader.text.Word
 /** A page's size in the document's own units, [perInch] of them to an inch: points in a PDF, the pixels it was scanned in in a DjVu. */
 data class PageSize(val width: Int, val height: Int, val perInch: Int = 72)
 
-/** The words of a page of [size]; none in a scan, and none where the system doesn't give text. */
+/** The words of a page; none in a scan, and none where the system doesn't give text. [size] is in their units, which are about points in every format. */
 class PageText(val size: PageSize, val words: List<Word>)
 
-/** What the search has found on a page of [size], in the order of its text. */
+/** What the search has found on a page, in the order of its text; [size] is in the units of its places. */
 class PageMatches(val size: PageSize, val all: List<Found>)
 
 /**
@@ -43,7 +43,7 @@ interface DocumentSource : Closeable {
     /** Reads the page's words, step by step: nulls while there is more to read, the text at last. */
     fun text(page: Int): Sequence<PageText?>
 
-    /** Where the [count] letters of a page from the index [from] on begin, and where the last one ends, in the document's units; null when it can't be told. */
+    /** Where the [count] letters of a page from the index [from] on begin, and where the last one ends, in the units of [text]; null when it can't be told. */
     fun letters(page: Int, from: Int, count: Int): IntArray?
 
     /** Looks for [query] on a page. */

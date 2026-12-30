@@ -22,6 +22,7 @@ import sh.hnet.reader.text.Extract
 import sh.hnet.reader.text.Found
 import sh.hnet.reader.text.SearchQuery
 import sh.hnet.reader.text.Selected
+import sh.hnet.reader.text.extract
 import sh.hnet.reader.text.letterEdges
 import sh.hnet.reader.text.readWords
 
@@ -111,11 +112,7 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
 
     override fun extract(page: Int, start: Int, query: SearchQuery): Extract {
         val held = held(page)
-        val from = (start - Extract.BEFORE).coerceAtLeast(0)
-        val length = query.text.length + Extract.AFTER
-        val before = if (start > 0) select(held, from, start)?.text.orEmpty() else ""
-        val after = select(held, start, start + length)?.text.orEmpty()
-        return Extract.of(before, cutBefore = from > 0, after, cutAfter = after.length >= length, query.text)
+        return extract(start, end = null, query) { from, until -> select(held, from, until)?.text.orEmpty() }
     }
 
     override fun close() {

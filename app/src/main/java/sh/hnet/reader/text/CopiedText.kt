@@ -31,7 +31,9 @@ fun SelectableText.copied(passage: Passage): String = buildString {
 private val SOFT_HYPHEN = 0xAD.toChar().toString()
 
 /** Chinese and Japanese are written without spaces between words. */
-private fun isWithoutSpaces(text: String): Boolean = text.codePoints().anyMatch { sign -> Character.UnicodeScript.of(sign).let { it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA } }
+fun isWithoutSpaces(text: String): Boolean = text.codePoints().anyMatch(::isWithoutSpaces)
+
+fun isWithoutSpaces(sign: Int): Boolean = Character.UnicodeScript.of(sign).let { it == Character.UnicodeScript.HAN || it == Character.UnicodeScript.HIRAGANA || it == Character.UnicodeScript.KATAKANA }
 
 private fun StringBuilder.endsWithHyphen(): Boolean = length > 1 && last() == '-' && this[length - 2].isLetter()
 

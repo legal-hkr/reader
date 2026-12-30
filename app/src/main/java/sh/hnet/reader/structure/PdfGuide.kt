@@ -147,13 +147,13 @@ class PdfGuide(private val structure: PdfStructure) {
 
         suspend fun walk(first: PdfObject?, level: Int) {
             var next = first
-            while (next != null && entries.size < MOST_ENTRIES) {
+            while (next != null && entries.size < Contents.MOST_ENTRIES) {
                 if (entries.size % ENTRIES_AT_ONCE == 0) yield()
                 if (next is PdfReference && !seen.add(next.number)) return
                 val item = dictionary(next) ?: return
-                val title = (resolve(item["Title"]) as? PdfString)?.let { PdfTexts.text(it.bytes) }?.take(LONGEST_TITLE)
+                val title = (resolve(item["Title"]) as? PdfString)?.let { PdfTexts.text(it.bytes) }?.take(Contents.LONGEST_TITLE)
                 val at = entries.size
-                entries += ContentsEntry(title ?: NO_TITLE, level, (attempt { target(item, page = null) } as? LinkTarget.Inside)?.spot)
+                entries += ContentsEntry(title ?: Contents.NO_TITLE, level, (attempt { target(item, page = null) } as? LinkTarget.Inside)?.spot)
                 if (level < MOST_DEPTH - 1) walk(item["First"], level + 1)
                 // Neither a name nor anything under it: nothing to show
                 if (title == null && entries.size == at + 1) entries.removeAt(at)
@@ -363,7 +363,6 @@ class PdfGuide(private val structure: PdfStructure) {
 
         /** The annotations of a page with all their boxes and points. */
         const val MOST_PARTS = 500_000
-        const val MOST_ENTRIES = 20_000
         const val ENTRIES_AT_ONCE = 32
         const val MOST_LINKS = 5_000
         const val MOST_LINES = 64
@@ -382,8 +381,6 @@ class PdfGuide(private val structure: PdfStructure) {
         /** The annotations the app shows or changes. */
         val KINDS = setOf("Highlight", "Underline", "StrikeOut", "Ink", "Stamp", "FreeText")
         val SPACE = Regex("\\s+")
-        const val LONGEST_TITLE = 500
-        const val NO_TITLE = "…"
 
         /** The flags of an annotation that isn't on the screen: hidden, not for viewing. */
         const val HIDDEN = 0b100010

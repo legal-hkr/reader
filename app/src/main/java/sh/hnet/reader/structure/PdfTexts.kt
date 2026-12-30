@@ -11,9 +11,10 @@ import java.time.ZoneOffset
 /** A PDF's texts for people (a title, an author) and its dates. */
 object PdfTexts {
     /** Null when nothing is left to show. */
-    fun text(bytes: ByteArray): String? {
-        return decoded(bytes).replace(CONTROL, " ").trim().ifEmpty { null }
-    }
+    fun text(bytes: ByteArray): String? = tidy(decoded(bytes))
+
+    /** In one line; null when nothing is left. */
+    fun tidy(text: String): String? = text.replace(CONTROL, " ").trim().ifEmpty { null }
 
     private fun decoded(bytes: ByteArray): String {
         val text = when {

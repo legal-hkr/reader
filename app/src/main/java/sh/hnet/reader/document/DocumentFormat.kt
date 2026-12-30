@@ -35,5 +35,5 @@ fun openDocument(file: DocumentFile, password: String? = null): DocumentSource =
 /** What the app reads by itself from an open document; [file] is the guide's own, [scope] outlives the screen. */
 fun guideTo(format: DocumentFormat, file: DocumentFile, password: String?, scope: CoroutineScope): DocumentGuide = when (format) {
     DocumentFormat.PDF -> PdfDocumentGuide(file, password, scope)
-    DocumentFormat.DJVU -> DjvuDocumentGuide(file)
+    DocumentFormat.DJVU -> DjvuDocumentGuide(file, scope)
 }

@@ -47,8 +47,6 @@ class DecodedPagesTest {
         assertEquals(setOf(0, 2), two.held)
     }
 
-    private fun chunk(name: String, content: ByteArray) = name.toByteArray() + byteArrayOf(0, 0, (content.size shr 8).toByte(), content.size.toByte()) + content + ByteArray(content.size % 2)
-
     /** Letters on the first page, letters over a photograph on the second. */
     private val twoPages = "AT&T".toByteArray() + chunk("FORM", "DJVM".toByteArray() + listOf("letters", "jpeg").map { name -> bytes(name).drop(4).toByteArray().let { it + ByteArray(it.size % 2) } }.reduce(ByteArray::plus))
 

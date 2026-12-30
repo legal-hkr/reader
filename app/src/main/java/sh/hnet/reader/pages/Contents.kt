@@ -69,6 +69,13 @@ class Contents(val entries: List<ContentsEntry>) {
 
     companion object {
         val NONE = Contents(emptyList())
+
+        // What is taken from a file
+        const val MOST_ENTRIES = 20_000
+        const val LONGEST_TITLE = 500
+
+        /** The title of an entry that has none, but others under it. */
+        const val NO_TITLE = "…"
         private const val SAME = 1e-4
     }
 }

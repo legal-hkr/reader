@@ -12,9 +12,9 @@ class Extract(val text: String, val start: Int, val end: Int) {
         /**
          * @param before The page's text up to the match, as the system gives it; [cutBefore]: there is more of it
          * @param after The text from the match on, [cutAfter]: this one goes on too
+         * @param end Where the match ends in [after]
          */
-        fun of(before: String, cutBefore: Boolean, after: String, cutAfter: Boolean, query: String): Extract {
-            val end = matchEnd(after, query)
+        fun of(before: String, cutBefore: Boolean, after: String, cutAfter: Boolean, query: String, end: Int = matchEnd(after, query)): Extract {
             val whole = if (cutBefore) before.indexOfFirst { it.isWhitespace() }.let { if (it in 0 until before.lastIndex) before.substring(it + 1) else before } else before
             val lead = (if (cutBefore) "…" else "") + tidy(whole, after.firstOrNull()).trimStart()
             val match = tidy(after.substring(0, end), after.getOrNull(end))
@@ -69,4 +69,15 @@ class Extract(val text: String, val start: Int, val end: Int) {
             }
         }
     }
+}
+
+/** The match of [query] from the index [start] of a page up to [end], if that is known, with what stands around it. [text]: the page's text from one index to another, with nothing beyond its end. */
+fun extract(start: Int, end: Int?, query: SearchQuery, text: (from: Int, until: Int) -> String): Extract {
+    val from = (start - Extract.BEFORE).coerceAtLeast(0)
+    val length = query.text.length + Extract.AFTER
+    val before = if (start > 0) text(from, start) else ""
+    val after = text(start, start + length)
+    val cutAfter = after.length >= length
+    if (end == null) return Extract.of(before, cutBefore = from > 0, after, cutAfter, query.text)
+    return Extract.of(before, cutBefore = from > 0, after, cutAfter, query.text, after.offsetByCodePoints(0, (end - start).coerceIn(0, after.codePointCount(0, after.length))))
 }

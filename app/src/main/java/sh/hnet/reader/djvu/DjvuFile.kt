@@ -13,11 +13,18 @@ class DjvuInfo(val width: Int, val height: Int, val resolution: Int, val gamma: 
 /**
  * The parts of a DjVu file (specification, 7 and 8): chunks with a name of four letters each, those of a page inside a chunk of its own, and in a document of many pages a directory of them. Reading it decodes nothing but the directory.
  */
-class DjvuFile private constructor(private val input: PdfInput, parts: List<Part>) {
+class DjvuFile private constructor(private val input: PdfInput, private val parts: List<Part>, private val outlined: Chunk? = null) {
     internal class Chunk(val id: String, val at: Long, val size: Int)
 
-    /** A page, or what several pages share, by the name they ask for it with. */
-    private class Part(val name: String, val isPage: Boolean, val form: Chunk)
+    /** What a page may be called by: the [identifier] the file knows it by, and what people see. */
+    internal class Label(val identifier: String, val name: String?, val title: String?)
+
+    /** A page, or what several pages share. */
+    private class Part(val label: Label, val kind: Kind, val form: Chunk) {
+        val isPage: Boolean get() = kind == Kind.PAGE
+    }
+
+    private enum class Kind { PAGE, SHARED, SHARED_ANNOTATIONS }
 
     /** What a page or a shared part holds, and the shared parts it asks for, in their order. */
     internal class Content(private val own: List<Chunk>, val shared: List<Content>) {
@@ -28,13 +35,24 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
     }
 
     private val pages = parts.filter { it.isPage }
-    private val shared = parts.filterNot { it.isPage }.associateBy { it.name }
+    private val shared = parts.filterNot { it.isPage }.associateBy { it.label.identifier }
 
     val pageCount: Int get() = pages.size
 
+    /** What the pages are called by, in their order. */
+    internal val labels: List<Label> get() = pages.map { it.label }
+
+    /** The document's table of contents, packed; null when it has none. */
+    internal val outline: ByteArray? get() = outlined?.let(::bytes)
+
+    /** What the whole document says about itself; null when that isn't told apart from its pages. */
+    internal val sharedAnnotations: Content? get() = parts.firstOrNull { it.kind == Kind.SHARED_ANNOTATIONS }?.let { content(it.form) }
+
     internal fun bytes(chunk: Chunk): ByteArray = input.bytes(chunk.at, chunk.size)
 
-    internal fun content(page: Int): Content {
+    internal fun content(page: Int): Content = content(pages[page].form)
+
+    private fun content(form: Chunk): Content {
         // One part may be asked for under many names, and parts may ask for each other
         var left = MOST_CHUNKS
         fun read(form: Chunk, above: List<Long>): Content {
@@ -47,7 +65,7 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
             }
             return Content(own, asked)
         }
-        return read(pages[page].form, listOf(pages[page].form.at))
+        return read(form, listOf(form.at))
     }
 
     /** What the page says about itself; read again each time, as it is a few bytes. */
@@ -96,6 +114,9 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
         private const val DEEPEST = 16
         private const val LONGEST_NAME = 1_024
 
+        /** Of a part no directory names. */
+        private val NAMELESS = Label("", null, null)
+
         fun isDjvu(source: ByteSource): Boolean = begin(PdfInput(source).bytes(0, 16)) != null
 
         /** Where the outermost chunk begins; a few files lack the four letters before it. */
@@ -113,7 +134,7 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
             val form = chunk(input, begin, input.size) ?: throw DjvuFormatException("Nothing in the file")
             val chunks = inside(input, form, MOST_IN_FILE)
             if (chunks.any { it.id == "SINF" || it.id == "CELX" }) throw DjvuFormatException("A protected file", DjvuProblem.PROTECTED)
-            if (kind(input, form) != "DJVM") return DjvuFile(input, listOf(Part("", true, form)))
+            if (kind(input, form) != "DJVM") return DjvuFile(input, listOf(Part(NAMELESS, Kind.PAGE, form)))
             val directory = chunks.firstOrNull { it.id == "DIRM" && it.size <= MOST_IN_DIRECTORY }?.let { input.bytes(it.at, it.size) }
             if (directory != null && directory.isNotEmpty() && directory.unsigned(0) and 0x80 == 0) throw DjvuFormatException("The pages are in other files", DjvuProblem.IN_PARTS)
             val listed = try {
@@ -122,9 +143,9 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
                 null
             }
             // Without a directory that can be read the pages are at least there one after another
-            val parts = listed ?: chunks.filter { it.id == "FORM" }.map { Part("", kind(input, it) == "DJVU", it) }
+            val parts = listed ?: chunks.filter { it.id == "FORM" }.map { Part(NAMELESS, if (kind(input, it) == "DJVU") Kind.PAGE else Kind.SHARED, it) }
             if (parts.none { it.isPage }) throw DjvuFormatException("A document without pages")
-            return DjvuFile(input, parts)
+            return DjvuFile(input, parts, chunks.firstOrNull { it.id == "NAVM" })
         }
 
         private fun readDirectory(input: PdfInput, directory: ByteArray): List<Part> {
@@ -146,12 +167,16 @@ class DjvuFile private constructor(private val input: PdfInput, parts: List<Part
                 return String(names, from, at++ - from)
             }
             return (0 until count).mapNotNull { index ->
-                val name = text()
+                val identifier = text()
                 val flag = names.unsigned(flags + index)
-                val isPage = if (isOldest) flag and 1 != 0 else flag and 0x3F == 1
-                if (flag and (if (isOldest) 2 else 0x80) != 0) text()
-                if (flag and (if (isOldest) 4 else 0x40) != 0) text()
-                chunk(input, directory.unsigned32(3 + step * index), input.size)?.takeIf { it.id == "FORM" }?.let { Part(name, isPage, it) }
+                val kind = when {
+                    if (isOldest) flag and 1 != 0 else flag and 0x3F == 1 -> Kind.PAGE
+                    !isOldest && flag and 0x3F == 3 -> Kind.SHARED_ANNOTATIONS
+                    else -> Kind.SHARED
+                }
+                val name = if (flag and (if (isOldest) 2 else 0x80) != 0) text() else null
+                val title = if (flag and (if (isOldest) 4 else 0x40) != 0) text() else null
+                chunk(input, directory.unsigned32(3 + step * index), input.size)?.takeIf { it.id == "FORM" }?.let { Part(Label(identifier, name, title), kind, it) }
             }.ifEmpty { throw DjvuFormatException("The directory leads nowhere") }
         }
 

@@ -7,6 +7,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.reader.annotations.AnnotationKey
 import sh.hnet.reader.annotations.ownAnnotations
+import sh.hnet.reader.djvu.DjvuFile
+import sh.hnet.reader.djvu.DjvuFormatException
+import sh.hnet.reader.djvu.DjvuGuide
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.PageBox
 import sh.hnet.reader.pages.PageLink
@@ -89,20 +92,38 @@ class PdfDocumentGuide(private val file: DocumentFile, password: String?, privat
     }
 }
 
-/** That of a DjVu. Its contents, links and what it says about itself aren't read yet (stage 7c), nor can it be printed (7d). [file] is this one's own, closed with it. */
-class DjvuDocumentGuide(private val file: DocumentFile) : DocumentGuide {
+/** That of a DjVu, on a thread at a time of its own; it can't be printed yet (stage 7d). [file] is this one's own, closed with it; [scope] outlives the screen: closing waits for what is being read. */
+class DjvuDocumentGuide(private val file: DocumentFile, private val scope: CoroutineScope) : DocumentGuide {
+    private val reading = Dispatchers.IO.limitedParallelism(1)
+    private val guide by lazy(LazyThreadSafetyMode.NONE) { DjvuGuide(DjvuFile.read(file)) }
+
+    /** Null for what can't be read. */
+    private suspend fun <T> read(block: DjvuGuide.() -> T): T? = withContext(reading) {
+        try {
+            guide.block()
+        } catch (_: DjvuFormatException) {
+            null
+        } catch (_: IOException) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
     override suspend fun mayPrint(): Boolean = false
 
-    override suspend fun info(): DocumentInfo = DocumentInfo()
+    override suspend fun info(): DocumentInfo = read { info() } ?: DocumentInfo()
 
-    override suspend fun contents(): Contents = Contents.NONE
+    override suspend fun contents(): Contents = read { contents() } ?: Contents.NONE
 
-    override suspend fun links(page: Int): List<PageLink> = emptyList()
+    override suspend fun links(page: Int): List<PageLink> = read { links(page) }.orEmpty()
 
     /** Every page is judged as a scan (LOGIKA §5j, V8). */
     override suspend fun pictures(page: Int): List<PageBox> = SCAN
 
-    override fun close() = file.close()
+    override fun close() {
+        scope.launch(reading) { file.close() }
+    }
 
     companion object {
         val SCAN = listOf(PageBox(0.0, 0.0, 1.0, 1.0))
