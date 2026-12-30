@@ -1,8 +1,8 @@
 # <img src="metadata/en-US/icon.png" width="42"/> Reader
 
-A private PDF reader for Android with continuous and single-page views, dark pages, search, bookmarks and annotations saved in the file itself. It needs no permissions and has no Internet access.
+A private PDF and DjVu reader for Android with continuous and single-page views, dark pages, search, bookmarks and annotations saved in the PDF itself. It needs no permissions and has no Internet access.
 
-**Current version**: v0.1.0
+**Current version**: v0.2.0
 
 Source code and releases: [git.hnet.sh/hkr/reader](https://git.hnet.sh/hkr/reader)
 
@@ -10,7 +10,7 @@ Bug reports and feature requests: [github.com/legal-hkr/reader](https://github.c
 
 ## Overview
 
-Reader opens only the PDF files you choose. It asks for no permissions: it doesn’t scan your storage, has no Internet access and keeps no library, only a list of recent documents that you can turn off. Pages are drawn by Android’s own PDF engine. Annotations are saved in the document itself, so other apps show them too, and the ones you delete are removed from the file, not just hidden.
+Reader opens only the PDF and DjVu files you choose. It asks for no permissions: it doesn’t scan your storage, has no Internet access and keeps no library, only a list of recent documents that you can turn off. PDF pages are drawn by Android’s own engine and DjVu pages by the app’s own decoder. Annotations are saved in the PDF itself, so other apps show them too, and the ones you delete are removed from the file, not just hidden.
 
 ## Screenshots
 
@@ -20,6 +20,7 @@ Reader opens only the PDF files you choose. It asks for no permissions: it doesn
 
 ### Reading
 
+- **PDF and DjVu**: Both formats share the same views, search, bookmarks and settings
 - **Views**: Continuous or single page, in portrait and landscape, set separately for each document if you like
 - **Dark pages**: Light paper turns dark, colored print keeps its hues and photos keep their colors
 - **Cropped margins**: The same crop for the whole document makes the text larger without cutting any of it off
@@ -30,10 +31,10 @@ Reader opens only the PDF files you choose. It asks for no permissions: it doesn
 
 - **Contents, pages and bookmarks**: All in one panel; page previews can also stay beside the document
 - **Links**: Links within the document, with a way back; web addresses are shown in full before they open in the browser
-- **Search**: The whole document, with a list of results, ignoring case and accents
+- **Search**: The whole document, with a list of results, ignoring case and accents; scans with a text layer can be searched too
 - **Text**: Select and copy text, with lines joined back into paragraphs, or send it to another app, such as a translator
 
-### Annotations
+### Annotations in PDF files
 
 - **Highlighter**: Four colors; highlighting the same place again doesn’t make it darker
 - **Pen and eraser**: Three pen widths; the eraser removes every line, highlight and text it touches
@@ -45,13 +46,19 @@ Reader opens only the PDF files you choose. It asks for no permissions: it doesn
 ### Documents
 
 - **History**: Recent documents open where you left off; swipe to remove one, clear them all or turn the history off
-- **Protected files**: Opens password-protected documents; passwords are never stored
+- **Protected files**: Opens password-protected PDF files; passwords are never stored
 - **More**: Print, share, save a copy, open in another app and see the document’s details
 
 ### And also
 
 - **Backup and restore**: Settings, in a file you choose
-- **Language**: English or Polish, independent of the system language
+- **Language**: English, Polish, German, Spanish, French, Japanese or Simplified Chinese, independent of the system language
+
+## Known limitations
+
+- Forms in PDF files are shown but can’t be filled in
+- Annotations can’t be added to DjVu files, and existing ones aren’t shown
+- DjVu documents split into several files and encrypted DjVu files can’t be opened
 
 ## Permissions
 
@@ -60,7 +67,7 @@ None, not even Internet access. Files reach the app one at a time, through the s
 ## Requirements
 
 - Android 14 (API level 34) or higher
-- For search, selecting text, fitting columns and password-protected files: Android 15, or Android 14 with SDK extension 13
+- For search, selecting text, fitting columns and passwords in PDF files: Android 15, or Android 14 with SDK extension 13
 - For annotations: SDK extension 18, which comes with system updates
 
 ## Building
@@ -85,7 +92,8 @@ Development happens on [git.hnet.sh](https://git.hnet.sh/hkr/reader), where rele
 - **Language**: Kotlin
 - **Min SDK**: Android 14 (API 34), **target SDK**: API 37
 - **UI**: Jetpack Compose with Material 3 Expressive
-- **Documents**: Android’s own PDF engine for drawing, text and search; the app’s own PDF parser and writer for contents, links and annotations
+- **PDF**: Android’s own engine for drawing, text and search; the app’s own parser and writer for contents, links and annotations
+- **DjVu**: The app’s own decoder in pure Kotlin
 - **Data**: Room and DataStore
 
 ## License

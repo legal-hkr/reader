@@ -1,0 +1,10 @@
+v0.2.0
+
+New:
+- DjVu files: reading, search, selecting and copying text, contents, links, bookmarks and printing
+- The app’s own DjVu decoder, still with no permissions
+- German, Spanish, French, Japanese and Simplified Chinese
+
+Changes:
+- Search results are counted from the beginning of the document
+- Dates and numbers always follow the app’s language

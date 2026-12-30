@@ -1,1 +1,1 @@
-Prywatny czytnik PDF, który działa bez Internetu
+Prywatny czytnik PDF i DjVu, który działa bez Internetu

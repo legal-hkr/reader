@@ -1,0 +1,10 @@
+v0.2.0
+
+Nowości:
+- Pliki DjVu: czytanie, wyszukiwanie, zaznaczanie i kopiowanie tekstu, spis treści, linki, zakładki i drukowanie
+- Własny dekoder DjVu; aplikacja nadal nie potrzebuje żadnych uprawnień
+- Języki: niemiecki, hiszpański, francuski, japoński i chiński uproszczony
+
+Zmiany:
+- Wyniki wyszukiwania są liczone od początku dokumentu
+- Format dat i liczb jest zawsze zgodny z językiem aplikacji

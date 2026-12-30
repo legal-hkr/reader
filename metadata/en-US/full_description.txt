@@ -1,4 +1,4 @@
-Reader is a private PDF reader for Android. It asks for no permissions, not even for access to the Internet or to your files, and sees only the documents you open in it. No account, no ads, no analytics.
+Reader is a private PDF and DjVu reader for Android. It asks for no permissions, not even for access to the Internet or to your files, and sees only the documents you open in it. No account, no ads, no analytics.
 
 Reading:
 - Continuous and single-page views, in portrait and landscape
@@ -10,10 +10,10 @@ Reading:
 Navigation and search:
 - Table of contents, page previews and bookmarks; previews can stay beside the page
 - Links within the document, with a way back; web addresses are shown in full before they open
-- Search in the whole document, with a list of results
+- Search in the whole document, with a list of results, including scans with a text layer
 - Selecting and copying text, with lines joined back into paragraphs
 
-Annotations:
+Annotations in PDF files:
 - A highlighter in four colors, a pen in three widths and text in three sizes
 - An eraser, moving and changing annotations, Undo and Redo
 - Saved in the PDF itself, so other apps show them too
@@ -22,13 +22,15 @@ Annotations:
 
 Documents:
 - Recent documents open where you left off; the history can be cleared or turned off
-- Password-protected files; passwords are never stored
+- Password-protected PDF files; passwords are never stored
 - Printing, sharing, saving a copy and document details
 - Opening files from other apps, including shared ones
 
 And also:
 - Backup and restore of settings, in a file you choose
-- English and Polish, independent of the system language
+- English, Polish, German, Spanish, French, Japanese and Simplified Chinese, independent of the system language
 - Material 3 Expressive design with your phone’s colors
 
-Search, selecting text, fitting columns and password-protected files need Android 15, or Android 14 with current system updates. Annotations need a recent version of the system component for documents, which comes with system updates.
+PDF forms are shown but can’t be filled in. Annotations aren’t available in DjVu files.
+
+Search, selecting text, fitting columns and passwords in PDF files need Android 15, or Android 14 with current system updates. Annotations need a recent version of the system component for documents, which comes with system updates.

@@ -1,1 +1,1 @@
-Private PDF reader that works offline
+Private PDF and DjVu reader that works offline
