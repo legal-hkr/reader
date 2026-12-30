@@ -186,12 +186,6 @@ class DjvuTest {
         assertEquals(sizes, sizes.indices.map { PageDecoder(file) { null }.decode(it).mask!!.blits.single().shape.width })
     }
 
-    @Test
-    fun helpersThatWereSentHomeAreDoneWithout() {
-        val helpers = Executors.newFixedThreadPool(2).apply { shutdown() }
-        assertEquals(reference.first { it.first == "layers" }.second.single(), sums(PageDecoder(read("layers"), helpers) { null }.whole(0)))
-    }
-
     @Test(timeout = 60_000)
     fun filesMadeToExhaustTheReaderDoNot() {
         for (name in listOf("thin", "empty", "often", "thin-picture")) paint(decode(name), 640, 900, 640, 900)

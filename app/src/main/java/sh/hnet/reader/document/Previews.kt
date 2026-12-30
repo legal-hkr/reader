@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
+import java.io.IOException
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -84,47 +85,65 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
             val key = Key(record.fingerprint, size)
             val place = record.place.takeIf { size is PreviewSize.Window }
             kept[key]?.takeIf { it.place == place && (!dark || it.preview.isLookedAt) }?.let { return it.preview }
-            // In turns with the pages of open documents, and not at all once the row has gone from the screen
-            val drawn = inTurn { draw(file, size, record.place) }
+            val drawn = inTurn(file) { source -> draw(source, size, record.place) }
             val preview = if (dark && drawn is Preview.Drawn) lookedAt(file, drawn) else drawn
             if (preview is Preview.Drawn) kept.put(key, Kept(preview, place))
             preview
         }
     }
 
-    private suspend fun inTurn(work: () -> Preview): Preview = engine.runInSteps(sequence<Preview?> { yield(attempt(work)) })
+    /** Does [work] with the opened [file] in turns with the pages of open documents, giving way to them at each null it yields; it ends once the row has gone from the screen. */
+    private suspend fun inTurn(file: DocumentFile, work: suspend SequenceScope<Preview?>.(DocumentSource) -> Preview): Preview {
+        var source: DocumentSource? = null
+        try {
+            return engine.runInSteps(sequence {
+                yield(
+                    try {
+                        work(openDocument(file).also { source = it })
+                    } catch (_: SecurityException) {
+                        // Said only of a password
+                        Preview.Locked
+                    } catch (_: Exception) {
+                        Preview.Unreadable
+                    } catch (_: OutOfMemoryError) {
+                        // The pages of open documents can be drawn again
+                        engine.makeRoom()
+                        Preview.Blank
+                    }
+                )
+            })
+        } finally {
+            // Here, as the work may have been given up half way
+            engine.post { source?.close() }
+        }
+    }
 
     /** What has to be known of the pages in a picture for dark ones. A damaged file isn't searched here: its photos are then turned over with the print. */
     private suspend fun lookedAt(file: DocumentFile, preview: Preview.Drawn): Preview {
         val pictures = withContext(reading) {
-            val guide = PdfStructure.read(file, searches = false)?.let(::PdfGuide)
-            preview.parts.associate { it.page to guide?.pictures(it.page).orEmpty() }
+            try {
+                when (DocumentFormat.of(file)) {
+                    DocumentFormat.PDF -> {
+                        val guide = PdfStructure.read(file, searches = false)?.let(::PdfGuide)
+                        preview.parts.associate { it.page to guide?.pictures(it.page).orEmpty() }
+                    }
+                    DocumentFormat.DJVU -> preview.parts.associate { it.page to DjvuDocumentGuide.SCAN }
+                }
+            } catch (_: IOException) {
+                // The file has gone since it was drawn
+                emptyMap()
+            }
         }
         fun with(look: (Int) -> PageLook) = Preview.Drawn(preview.image, preview.parts.map { Preview.Part(it.page, it.from, it.until, it.pageTop, it.pageHeight, look(it.page)) }, preview.start)
         if (pictures.values.all { it.isEmpty() }) return with { PageLook.PLAIN }
-        return inTurn { openPdf(file).use { source -> with { page -> lookOf(source, page, pictures.getValue(page)) } } }
+        return inTurn(file) { source -> with { page -> lookOf(source, page, pictures.getValue(page)) } }
     }
 
     fun clear() = kept.evictAll()
 
-    private fun draw(file: DocumentFile, size: PreviewSize, place: Place): Preview = openPdf(file).use { source ->
-        when (size) {
-            is PreviewSize.Window -> window(source, size, place)
-            is PreviewSize.FirstPage -> firstPage(source, size).let { Preview.Drawn(it.asImageBitmap(), listOf(Preview.Part(0, 0, it.height, 0, it.height, null))) }
-        }
-    }
-
-    private fun attempt(work: () -> Preview): Preview = try {
-        work()
-    } catch (_: SecurityException) {
-        // Said only of a password
-        Preview.Locked
-    } catch (_: Exception) {
-        Preview.Unreadable
-    } catch (_: OutOfMemoryError) {
-        // The pages of open documents can be drawn again
-        engine.trim()
-        Preview.Blank
+    private suspend fun SequenceScope<Preview?>.draw(source: DocumentSource, size: PreviewSize, place: Place): Preview = when (size) {
+        is PreviewSize.Window -> window(source, size, place)
+        is PreviewSize.FirstPage -> firstPage(source, size).let { Preview.Drawn(it.asImageBitmap(), listOf(Preview.Part(0, 0, it.height, 0, it.height, null))) }
     }
 
     /** Seen in the same size as the page view sees it, so that both find the same photos. */
@@ -146,7 +165,7 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
     }
 
     /** The gaps between pages stay see-through. */
-    private fun window(source: DocumentSource, size: PreviewSize.Window, place: Place): Preview.Drawn {
+    private suspend fun SequenceScope<Preview?>.window(source: DocumentSource, size: PreviewSize.Window, place: Place): Preview.Drawn {
         val heights = HashMap<Int, Int>()
         fun heightOf(page: Int): Int = heights.getOrPut(page) { source.size(page).let { (it.height.toDouble() / it.width * size.width).roundToInt().coerceAtLeast(1) } }
 
@@ -157,6 +176,8 @@ class Previews(private val files: FileAccess, private val engine: PageEngine) {
         val whole = createBitmap(size.width, size.height)
         val canvas = Canvas(whole)
         for (strip in strips) {
+            // As sharp as the page itself: the card is nearly as wide as the screen
+            while (source.refine(strip.page)) yield(null)
             val part = part(source, strip, size.width)
             canvas.drawBitmap(part, 0f, strip.at.toFloat(), null)
             part.recycle()

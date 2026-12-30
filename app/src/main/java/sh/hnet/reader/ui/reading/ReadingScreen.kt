@@ -147,11 +147,9 @@ import kotlinx.coroutines.launch
 import sh.hnet.reader.Preferences
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
-import sh.hnet.reader.document.DOCUMENT_TYPE
-import sh.hnet.reader.document.DOCUMENT_TYPES
+import sh.hnet.reader.document.DocumentFormat
 import sh.hnet.reader.document.LinkAddress
 import sh.hnet.reader.document.OpenProblem
-import sh.hnet.reader.document.showsAnnotations
 import sh.hnet.reader.pages.LinkTarget
 import sh.hnet.reader.pages.Match
 import sh.hnet.reader.pages.Spot
@@ -229,7 +227,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
     val searching = search?.isOpen == true
     val annotations = opened?.annotations
     val annotating = annotations?.isOpen == true
-    val saveTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCUMENT_TYPE)) {
+    val saveTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(model.format.type)) {
         if (it != null) if (savesUnfinished) model.saveUnfinished(it) else model.saveAnnotations(it)
     }
     fun chooseTarget(forUnfinished: Boolean) {
@@ -241,7 +239,8 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
         }
     }
     val closeAnnotations = { if (annotations?.isChanged == true) discarding = true else model.leaveAnnotations() }
-    val annotate = if (showsAnnotations) model::annotate else null
+    val takesAnnotations = opened?.takesAnnotations == true
+    val annotate = if (takesAnnotations) model::annotate else null
     val keyboard = LocalSoftwareKeyboardController.current
     SearchMoves(search, ways)
     // Another document has come in place of this one: its search doesn't begin with a list
@@ -311,7 +310,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                 is ReadingState.Locked -> PasswordDialog(model.name.orEmpty(), state, onOpen = model::unlock, onDismiss = onClose)
                 is ReadingState.Failed -> {
                     val title = stringResource(R.string.title_cannot_open)
-                    CannotOpen(title, state.problem, onShow = { error = ErrorDetails(title, state.details) }, onChooseFile = { picker.launch(DOCUMENT_TYPES) }, Modifier.padding(start = side, end = side, top = topRoom, bottom = room.calculateBottomPadding()).verticalScroll(rememberScrollState()))
+                    CannotOpen(title, state.problem, onShow = { error = ErrorDetails(title, state.details) }, onChooseFile = { picker.launch(DocumentFormat.TYPES) }, Modifier.padding(start = side, end = side, top = topRoom, bottom = room.calculateBottomPadding()).verticalScroll(rememberScrollState()))
                 }
                 is ReadingState.Ready -> {
                     val document = state.document
@@ -335,7 +334,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         LinkTarget.NotSupported -> ways.say(R.string.error_link_not_opened)
                                     }
                                 },
-                                onAnnotation = if (showsAnnotations && !searching) ({ key -> model.annotate { select(key) } }) else null,
+                                onAnnotation = if (takesAnnotations && !searching) ({ key -> model.annotate { select(key) } }) else null,
                                 onPicture = { ways.say(R.string.msg_page_is_picture) },
                                 modifier = if (toEdges) Modifier.systemGestureExclusion() else Modifier,
                             )
@@ -365,7 +364,7 @@ fun ReadingScreen(model: ReadingViewModel, onClose: () -> Unit, onOpenOther: (Ur
                                         document.selection.clear()
                                     }
                                 },
-                                onHighlight = if (showsAnnotations) ({
+                                onHighlight = if (takesAnnotations) ({
                                     val selected = document.selection.current
                                     if (selected != null) model.annotate { add(selected.on.page, selected.on.linesOf(selected.passage)) }
                                 }) else null,
@@ -610,7 +609,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
     val scope = rememberCoroutineScope()
     val show by rememberUpdatedState(onShow)
     val prints = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING) }
-    val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(DOCUMENT_TYPE)) { if (it != null) model.saveCopy(it) }
+    val target = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(model.format.type)) { if (it != null) model.saveCopy(it) }
 
     fun say(message: Int) {
         scope.launch { snackbars.say(resources.getString(message)) }
@@ -624,7 +623,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
 
     fun hand(uri: Uri, action: DocumentAction, again: (Exception) -> Unit) {
         try {
-            context.hand(uri, action)
+            context.hand(uri, model.format, action)
         } catch (e: SecurityException) {
             again(e)
         } catch (e: Exception) {
@@ -662,7 +661,7 @@ private fun rememberActions(model: ReadingViewModel, snackbars: SnackbarHostStat
         },
         onShare = { give(DocumentAction.SHARE) },
         onOpenElsewhere = {
-            if (context.hasOtherReaders()) give(DocumentAction.OPEN) else say(R.string.error_no_other_app)
+            if (context.hasOtherReaders(model.format)) give(DocumentAction.OPEN) else say(R.string.error_no_other_app)
         },
         // Only what the document allows, on a phone that prints
         onPrint = if (model.printable && prints) {
@@ -905,6 +904,8 @@ private fun CannotOpen(title: String, problem: OpenProblem, onShow: () -> Unit, 
         OpenProblem.EMPTY -> R.string.error_empty
         OpenProblem.NOT_SUPPORTED -> R.string.error_not_supported
         OpenProblem.PROTECTION_UNKNOWN -> R.string.error_protection_unknown
+        OpenProblem.PROTECTED_DJVU -> R.string.error_protected_djvu
+        OpenProblem.IN_PARTS -> R.string.error_in_parts
         OpenProblem.PASSWORD_UNSUPPORTED -> R.string.error_password_unsupported
         OpenProblem.ACCESS_ENDED -> R.string.error_access_ended
         OpenProblem.GONE -> R.string.error_file_went_away

@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import sh.hnet.reader.ReaderApplication
-import sh.hnet.reader.document.DOCUMENT_TYPE
 import sh.hnet.reader.ui.ReaderApp
 import sh.hnet.reader.ui.theme.ReaderTheme
 
@@ -58,6 +57,6 @@ class ReaderActivity : ComponentActivity() {
 
     companion object {
         /** Opens a file in an entry of its own, or goes to the one it has. */
-        fun intent(context: Context, uri: Uri): Intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, DOCUMENT_TYPE).setClass(context, ReaderActivity::class.java)
+        fun intent(context: Context, uri: Uri): Intent = Intent(Intent.ACTION_VIEW).setData(uri).setClass(context, ReaderActivity::class.java)
     }
 }

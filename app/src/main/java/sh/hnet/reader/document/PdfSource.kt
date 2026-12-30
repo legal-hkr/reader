@@ -58,6 +58,8 @@ private abstract class PdfSource<P : AutoCloseable> : DocumentSource {
     protected abstract fun render(page: P, bitmap: Bitmap, matrix: Matrix)
     protected abstract fun closeDocument()
 
+    override val format: DocumentFormat get() = DocumentFormat.PDF
+
     override val givesText: Boolean get() = true
 
     /** The text between two indexes of the page's characters. */

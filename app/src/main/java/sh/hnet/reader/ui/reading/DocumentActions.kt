@@ -7,19 +7,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.net.toUri
-import sh.hnet.reader.document.DOCUMENT_TYPE
+import sh.hnet.reader.document.DocumentFormat
 
 /** What another app is asked to do with the document. */
 enum class DocumentAction { SHARE, OPEN }
 
-/** Whether any app but this one opens documents (the manifest's queries let the app see them). */
-fun Context.hasOtherReaders(): Boolean = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW).setDataAndType("content://".toUri(), DOCUMENT_TYPE), 0).any { it.activityInfo.packageName != packageName }
+/** Whether any app but this one opens documents of this [format] (the manifest's queries let the app see them). */
+fun Context.hasOtherReaders(format: DocumentFormat): Boolean = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW).setDataAndType("content://".toUri(), format.type), 0).any { it.activityInfo.packageName != packageName }
 
-/** Hands the document at [uri] to the app the user chooses, with the right to read it. Throws a [SecurityException] when that right can't be passed on. */
-fun Context.hand(uri: Uri, action: DocumentAction) {
+/** Hands the document of this [format] at [uri] to the app the user chooses, with the right to read it. Throws a [SecurityException] when that right can't be passed on. */
+fun Context.hand(uri: Uri, format: DocumentFormat, action: DocumentAction) {
     val intent = when (action) {
-        DocumentAction.SHARE -> Intent(Intent.ACTION_SEND).setType(DOCUMENT_TYPE).putExtra(Intent.EXTRA_STREAM, uri).apply { clipData = ClipData.newRawUri(null, uri) }
-        DocumentAction.OPEN -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, DOCUMENT_TYPE)
+        DocumentAction.SHARE -> Intent(Intent.ACTION_SEND).setType(format.type).putExtra(Intent.EXTRA_STREAM, uri).apply { clipData = ClipData.newRawUri(null, uri) }
+        DocumentAction.OPEN -> Intent(Intent.ACTION_VIEW).setDataAndType(uri, format.type)
     }
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     // Not back to this app, where the document already is

@@ -9,14 +9,8 @@ import sh.hnet.reader.text.Found
 import sh.hnet.reader.text.SearchQuery
 import sh.hnet.reader.text.Word
 
-/** The types of files the app opens, for the file picker; the manifest's filters say the same. */
-val DOCUMENT_TYPES = arrayOf(DOCUMENT_TYPE)
-
-/** A PDF's type, for copies and for other apps. */
-const val DOCUMENT_TYPE = "application/pdf"
-
-/** A page's size in the document's own units (points in a PDF). */
-data class PageSize(val width: Int, val height: Int)
+/** A page's size in the document's own units, [perInch] of them to an inch: points in a PDF, the pixels it was scanned in in a DjVu. */
+data class PageSize(val width: Int, val height: Int, val perInch: Int = 72)
 
 /** The words of a page of [size]; none in a scan, and none where the system doesn't give text. */
 class PageText(val size: PageSize, val words: List<Word>)
@@ -28,12 +22,17 @@ class PageMatches(val size: PageSize, val all: List<Found>)
  * A document as the page view needs it (SPEC §5.1); another format plugs in here. Used only from the page queue's thread: the system's component does one thing at a time.
  */
 interface DocumentSource : Closeable {
+    val format: DocumentFormat
+
     val pageCount: Int
 
     /** Whether it gives the text of its pages at all; without it a page of text looks like a picture. */
     val givesText: Boolean
 
     fun size(page: Int): PageSize
+
+    /** Takes one step towards drawing a page at its full sharpness, where that takes long; false when it is ready for it. Without that [draw] gives a picture that will do while it is small. */
+    fun refine(page: Int): Boolean = false
 
     /** Draws the part of the page that starts at [left], [top] and is as large as [bitmap], with the whole page [pageWidth] × [pageHeight] pixels large. The bitmap comes with paper on it. */
     fun draw(page: Int, bitmap: Bitmap, pageWidth: Int, pageHeight: Int, left: Int, top: Int)
@@ -55,6 +54,9 @@ interface DocumentSource : Closeable {
 
     /** The match of [query] that begins at the index [start], with what stands around it. */
     fun extract(page: Int, start: Int, query: SearchQuery): Extract
+
+    /** Gives back the memory it can do without until it draws again. */
+    fun trim() = Unit
 
     /** Writes the document, opened with its password, into [target] without one, and closes [target]. The system doesn't say when that fails: look at what was written. */
     fun writeWithoutPassword(target: ParcelFileDescriptor)

@@ -255,12 +255,12 @@ class FileAccess(private val context: Context) {
     }
 
     /** An address of the app's own for another app, when the document's own can't be passed on: a copy under [name], kept for a day. */
-    suspend fun forOtherApps(file: DocumentFile, name: String): Uri = withContext(Dispatchers.IO) {
+    suspend fun forOtherApps(file: DocumentFile, name: String, format: DocumentFormat): Uri = withContext(Dispatchers.IO) {
         deleteOldCopies()
         val folder = File(shared, System.currentTimeMillis().toString())
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No place for a temporary file")
         try {
-            val copy = File(folder, copyName(name))
+            val copy = File(folder, copyName(name, format))
             FileOutputStream(copy).use { file.writeTo(it) {} }
             FileProvider.getUriForFile(context, "${context.packageName}.files", copy)
         } catch (e: Exception) {

@@ -32,12 +32,6 @@ android {
                 "proguard-rules.pro"
             )
         }
-        // Only for now: how fast the DjVu decoder is on a phone (src/measure). Built as a release, because a debug build is several times slower, and beside the app, not in place of it.
-        create("measure") {
-            initWith(getByName("release"))
-            applicationIdSuffix = ".measure"
-            signingConfig = signingConfigs.getByName("debug")
-        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

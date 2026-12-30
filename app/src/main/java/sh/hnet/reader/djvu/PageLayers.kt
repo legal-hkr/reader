@@ -1,6 +1,7 @@
 package sh.hnet.reader.djvu
 
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import sh.hnet.reader.pages.Pixels
@@ -11,8 +12,10 @@ import sh.hnet.reader.pages.Pixels
  * Its pictures are coarse at first; [refine] makes them finer step by step. Used by one thread at a time.
  *
  * @param inks The colors of the shapes as a picture under them, in place of a [palette]
+ * @param isShort Whether a part of it is missing only because there was no memory for it
+ * @param isUnreadable Whether there is something on it and nothing of that could be read
  */
-class PageLayers internal constructor(val info: DjvuInfo, internal val background: LayerPicture?, internal val mask: Mask?, internal val palette: Palette?, internal val inks: LayerPicture?) {
+class PageLayers internal constructor(val info: DjvuInfo, internal val background: LayerPicture?, internal val mask: Mask?, internal val palette: Palette?, internal val inks: LayerPicture?, val isShort: Boolean, val isUnreadable: Boolean) {
     private val maskBytes = mask?.bytes ?: 0
 
     /** About how much memory the page takes; its pictures are put together only when they are painted. */
@@ -58,6 +61,18 @@ class PageDecoder(private val file: DjvuFile, helpers: Executor? = null, private
             return Dictionary(chunk.at, null, packed(chunk) ?: return null, of.shared.firstNotNullOfOrNull(::dictionary))
         }
         val dictionary = dictionary(content)
+        val isShort = AtomicBoolean()
+
+        /** A page may be made to take more memory than there is; then it is shown without that part, as without a damaged one. */
+        fun <T> attempt(read: () -> T?): T? = try {
+            read()
+        } catch (_: DjvuFormatException) {
+            null
+        } catch (_: OutOfMemoryError) {
+            isShort.set(true)
+            null
+        }
+
         val chunks = content.all().filter { it.id in DRAWN }.mapNotNull { chunk -> packed(chunk)?.let { chunk.id to it } }.groupBy({ it.first }, { it.second })
 
         fun picture(waves: String, photo: String?): LayerPicture? = chunks[waves]?.let { attempt { LayerPicture(it, tones, together) } }
@@ -75,17 +90,8 @@ class PageDecoder(private val file: DjvuFile, helpers: Executor? = null, private
             ),
         )
         generateSequence(dictionary) { it.below }.forEach { part -> part.read()?.let { known[part.at] = it } }
-        if (mask == null) return PageLayers(info, background, null, null, null)
-        return PageLayers(info, background, mask, if (tones == null) palette else palette?.map { tuned(it, tones) }, inks)
-    }
-
-    /** A page may be made to take more memory than there is; then it is shown without that part, too. */
-    private fun <T> attempt(read: () -> T?): T? = try {
-        read()
-    } catch (_: DjvuFormatException) {
-        null
-    } catch (_: OutOfMemoryError) {
-        null
+        if (mask == null) return PageLayers(info, background, null, null, null, isShort.get(), isUnreadable = background == null && chunks.isNotEmpty())
+        return PageLayers(info, background, mask, if (tones == null) palette else palette?.map { tuned(it, tones) }, inks, isShort.get(), isUnreadable = false)
     }
 
     private companion object {

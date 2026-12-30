@@ -52,14 +52,15 @@ import sh.hnet.reader.annotations.TextLook
 import sh.hnet.reader.data.OpenedDocument
 import sh.hnet.reader.document.AnnotationFiles
 import sh.hnet.reader.document.DocumentFile
-import sh.hnet.reader.document.DocumentGuide
+import sh.hnet.reader.document.DocumentFormat
 import sh.hnet.reader.document.Draft
 import sh.hnet.reader.document.OpenProblem
 import sh.hnet.reader.document.OriginalIncompleteException
 import sh.hnet.reader.document.Paper
-import sh.hnet.reader.document.openPdf
+import sh.hnet.reader.document.guideTo
+import sh.hnet.reader.document.openDocument
 import sh.hnet.reader.document.opensProtectedFiles
-import sh.hnet.reader.document.showsAnnotations
+import sh.hnet.reader.document.withoutExtension
 import sh.hnet.reader.pages.Margins
 import sh.hnet.reader.pages.Place
 import sh.hnet.reader.structure.DocumentInfo
@@ -174,6 +175,9 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
 
     private val sent = Channel<ReadingMessage>(Channel.BUFFERED)
     val messages: Flow<ReadingMessage> = sent.receiveAsFlow()
+
+    /** What kind of document is open; until one is, the usual one. */
+    val format: DocumentFormat get() = (state as? ReadingState.Ready)?.document?.format ?: DocumentFormat.PDF
 
     private var opening: Job? = null
     private var keeping: Job? = null
@@ -449,12 +453,12 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val refusal = withContext(NonCancellable) {
             try {
                 val (source, count, first) = app.engine.run {
-                    val source = openPdf(file, password)
+                    val source = openDocument(file, password)
                     try {
                         val count = source.pageCount
                         check(count > 0) { "The document has no pages" }
                         Triple(source, count, source.size(0))
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
                         source.close()
                         throw e
                     }
@@ -467,7 +471,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                         throw e
                     }
                     this@ReadingViewModel.password = password
-                    val document = DocumentState(source, DocumentGuide(guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, margins, began, app.texts)
+                    val document = DocumentState(source, guideTo(source.format, guided, password, app.appScope), count, first, place?.first?.takeIf { it.page < count }, place?.second?.takeIf { it < count }, app.engine, viewModelScope, dark == true, margins, began, app.texts)
                     state = ReadingState.Ready(document)
                     keepOpening(document)
                     keepPlacesOf(document)
@@ -480,13 +484,15 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                 null
             } catch (e: Exception) {
                 e
+            } catch (e: OutOfMemoryError) {
+                e
             }
         }
         currentCoroutineContext().ensureActive()
         if (refusal != null) state = refused(refusal, file, tried = password != null)
     }
 
-    private suspend fun refused(error: Exception, file: DocumentFile, tried: Boolean): ReadingState = when {
+    private suspend fun refused(error: Throwable, file: DocumentFile, tried: Boolean): ReadingState = when {
         // Said only of a password that is missing or wrong
         error is SecurityException -> if (opensProtectedFiles) ReadingState.Locked(((state as? ReadingState.Locked)?.refused ?: 0) + if (tried) 1 else 0) else ReadingState.Failed(OpenProblem.PASSWORD_UNSUPPORTED, error.describe())
         else -> ReadingState.Failed(withContext(Dispatchers.IO) { runCatching { OpenProblem.ofContent(file) }.getOrDefault(OpenProblem.OTHER) }, error.describe())
@@ -582,7 +588,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         annotating?.cancel()
         annotating = viewModelScope.launch {
             takeTools(annotations)
-            fingerprint?.let { app.annotations.drafts.open(it, holder) }?.takeIf { showsAnnotations }?.let { draft ->
+            fingerprint?.let { app.annotations.drafts.open(it, holder) }?.takeIf { document.takesAnnotations }?.let { draft ->
                 annotations.open(draft.toCopy || unfinished != null || !app.annotations.isWritable(uri), draft.edits)
             }
             isDraftRead = true
@@ -620,9 +626,9 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         val file = file ?: return
         val pages = (all - before + (before - all)).mapTo(HashSet()) { it.page }
         try {
-            if (all.isEmpty()) return document.renew(pages, null, { openPdf(file, password) }) { annotations.hidden = all }
+            if (all.isEmpty()) return document.renew(pages, null, { openDocument(file, password) }) { annotations.hidden = all }
             app.annotations.hiding(file, password, all.groupBy({ it.page }, { it.place ?: 0 }).mapValues { it.value.toSet() }).use { copy ->
-                document.renew(pages, null, { openPdf(copy, password) }) { annotations.hidden = all }
+                document.renew(pages, null, { openDocument(copy, password) }) { annotations.hidden = all }
             }
         } catch (e: CancellationException) {
             throw e
@@ -720,7 +726,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                 val pages = annotations.hidden.mapTo(HashSet()) { it.page }
                 if (pages.isEmpty() || annotations.isOpen) return@launch
                 try {
-                    document.renew(pages, null, { openPdf(file, password) }) { annotations.hidden = emptySet() }
+                    document.renew(pages, null, { openDocument(file, password) }) { annotations.hidden = emptySet() }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -839,9 +845,9 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
     }
 
     private suspend fun show(document: DocumentState, file: DocumentFile, password: String?, pages: Set<Int>, onShown: () -> Unit) {
-        val guide = DocumentGuide(file.copy(), password, app.appScope)
+        val guide = guideTo(document.format, file.copy(), password, app.appScope)
         try {
-            document.renew(pages, guide, { openPdf(file, password) }, onShown)
+            document.renew(pages, guide, { openDocument(file, password) }, onShown)
         } catch (e: Throwable) {
             guide.close()
             throw e
@@ -933,7 +939,7 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
                 file.use {
                     sent.trySend(
                         try {
-                            ReadingMessage.CopyForOthers(app.files.forOtherApps(it, fileName.orEmpty()), action)
+                            ReadingMessage.CopyForOthers(app.files.forOtherApps(it, fileName.orEmpty(), format), action)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -983,6 +989,6 @@ class ReadingViewModel(private val app: ReaderApplication, address: Uri, private
         }
 
         /** "Report 1.2.pdf" is "Report 1.2", and so is "Report 1.2": some apps give the name without the extension, and what follows its last dot isn't one. */
-        fun withoutExtension(name: String): String = if (name.endsWith(".pdf", ignoreCase = true)) name.dropLast(4).ifBlank { name } else name
+        fun withoutExtension(name: String): String = name.withoutExtension(DocumentFormat.entries).ifBlank { name }
     }
 }

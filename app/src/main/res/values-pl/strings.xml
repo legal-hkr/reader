@@ -58,6 +58,8 @@
     <string name="error_empty">Plik jest pusty.</string>
     <string name="error_not_supported">Aplikacja nie obsługuje takich plików.</string>
     <string name="error_protection_unknown">Plik ma zabezpieczenie, którego system nie obsługuje.</string>
+    <string name="error_protected_djvu">Plik jest zaszyfrowany. Aplikacja nie obsługuje takich plików.</string>
+    <string name="error_in_parts">Dokument jest podzielony na wiele plików, a ten zawiera tylko ich spis. Aplikacja otwiera dokumenty zapisane w jednym pliku.</string>
     <string name="error_password_unsupported">Plik jest chroniony hasłem. Ten telefon nie obsługuje takich plików.</string>
     <string name="error_access_ended">Dostęp do pliku wygasł. Otwórz go ponownie w aplikacji, z której pochodzi, albo wybierz plik z telefonu.</string>
     <string name="error_file_went_away">Plik nie jest już dostępny.</string>

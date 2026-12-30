@@ -10,6 +10,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="application/pdf" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="image/vnd.djvu" />
+        </intent>
         <!-- What other apps do with a selected text, for its menu: translate, look up -->
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -58,7 +62,12 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
+                <!-- The same types as in DocumentFormat: DjVu has a registered one, and three that are still in use -->
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/vnd.djvu" />
+                <data android:mimeType="image/x-djvu" />
+                <data android:mimeType="image/x.djvu" />
+                <data android:mimeType="image/djvu" />
             </intent-filter>
         </activity>
 
@@ -74,6 +83,10 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="image/vnd.djvu" />
+                <data android:mimeType="image/x-djvu" />
+                <data android:mimeType="image/x.djvu" />
+                <data android:mimeType="image/djvu" />
             </intent-filter>
         </activity>
 

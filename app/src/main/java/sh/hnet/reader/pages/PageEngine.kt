@@ -22,13 +22,16 @@ class Picture(val image: ImageBitmap, val born: Long)
  * @param limit Bytes of pictures kept in memory
  */
 class PageEngine(limit: Long) {
-    /** An open document. Both functions are called on the engine's thread. */
+    /** An open document. Its functions are called on the engine's thread. */
     interface Client {
         /** The next thing this document needs, null when it has everything or isn't on the screen. */
         fun next(): Runnable?
 
         /** The pictures that must stay in memory. */
         fun needed(): Set<PictureKey>
+
+        /** Gives back the memory it can do without until something is drawn again. */
+        fun trim() = Unit
     }
 
     private val clients = CopyOnWriteArrayList<Client>()
@@ -134,8 +137,19 @@ class PageEngine(limit: Long) {
         const val TURN_NANOS = 25_000_000L
     }
 
-    /** The app has left the screen, or there is no memory: only the soft pages that were on it stay (LOGIKA §1.3). */
+    /** The app has left the screen: only the soft pages that were on it stay (LOGIKA §1.3). */
     fun trim() {
+        trimPictures()
+        post { clients.forEach { it.trim() } }
+    }
+
+    /** There is no memory: the same at once, on the engine's thread. */
+    fun makeRoom() {
+        trimPictures()
+        clients.forEach { it.trim() }
+    }
+
+    private fun trimPictures() {
         val keep = needed()
         pictures.removeAll { it.piece is Piece.Tile || it !in keep }
     }

@@ -16,33 +16,61 @@ import sh.hnet.reader.structure.PdfFormatException
 import sh.hnet.reader.structure.PdfGuide
 import sh.hnet.reader.structure.PdfStructure
 
+/** What the app reads from an open document's file by itself (SPEC §7.3): what the document says about itself, its table of contents, its links. Beside the drawing, so that it neither waits for it nor holds it up. What can't be read is simply missing. */
+interface DocumentGuide {
+    suspend fun mayPrint(): Boolean
+
+    suspend fun info(): DocumentInfo
+
+    suspend fun contents(): Contents
+
+    suspend fun links(page: Int): List<PageLink>
+
+    /** Where on a page pictures lie; one that covers all of it is a scan. */
+    suspend fun pictures(page: Int): List<PageBox>
+
+    // Annotations: of a format that has none, as far as the app is concerned, nothing
+
+    /** A page with its annotations, also those of other programs; null when the file can't be made out. */
+    suspend fun annotated(page: Int): AnnotatedPage? = null
+
+    /** The annotations this app has put into the file. */
+    suspend fun ownAnnotations(): Set<AnnotationKey> = emptySet()
+
+    /** Whether annotations can be written into the file: not into one whose tables don't say where everything is, nor into one protected in a way the app doesn't know. */
+    suspend fun canBeWritten(): Boolean = false
+
+    /** Whether anybody has signed it electronically. */
+    suspend fun isSigned(): Boolean = false
+
+    fun close()
+}
+
 /**
- * What the app reads from an open document's file by itself (SPEC §7.3): what the document says about itself, its table of contents, its links. On a thread at a time of its own, so that it neither waits for the drawing nor holds it up. What can't be read is simply missing.
+ * That of a PDF, on a thread at a time of its own.
  *
  * @param file This one's own, closed with it
  * @param scope Outlives the screen: closing waits for what is being read
  */
-class DocumentGuide(private val file: DocumentFile, password: String?, private val scope: CoroutineScope) {
+class PdfDocumentGuide(private val file: DocumentFile, password: String?, private val scope: CoroutineScope) : DocumentGuide {
     private val reading = Dispatchers.IO.limitedParallelism(1)
     private val structure by lazy(LazyThreadSafetyMode.NONE) { PdfStructure.read(file, password) }
     private val guide by lazy(LazyThreadSafetyMode.NONE) { structure?.let(::PdfGuide) }
 
     /** A file our own reader can't make out forbids nothing. */
-    suspend fun mayPrint(): Boolean = withContext(reading) { structure?.mayPrint ?: true }
+    override suspend fun mayPrint(): Boolean = withContext(reading) { structure?.mayPrint ?: true }
 
-    suspend fun info(): DocumentInfo = withContext(reading) { structure?.info() ?: DocumentInfo() }
+    override suspend fun info(): DocumentInfo = withContext(reading) { structure?.info() ?: DocumentInfo() }
 
-    suspend fun contents(): Contents = withContext(reading) { guide?.contents() ?: Contents.NONE }
+    override suspend fun contents(): Contents = withContext(reading) { guide?.contents() ?: Contents.NONE }
 
-    suspend fun links(page: Int): List<PageLink> = withContext(reading) { guide?.links(page).orEmpty() }
+    override suspend fun links(page: Int): List<PageLink> = withContext(reading) { guide?.links(page).orEmpty() }
 
-    suspend fun pictures(page: Int): List<PageBox> = withContext(reading) { guide?.pictures(page).orEmpty() }
+    override suspend fun pictures(page: Int): List<PageBox> = withContext(reading) { guide?.pictures(page).orEmpty() }
 
-    /** A page with its annotations, also those of other programs; null when the file can't be made out. */
-    suspend fun annotated(page: Int): AnnotatedPage? = withContext(reading) { guide?.annotated(page) }
+    override suspend fun annotated(page: Int): AnnotatedPage? = withContext(reading) { guide?.annotated(page) }
 
-    /** The annotations this app has put into the file. */
-    suspend fun ownAnnotations(): Set<AnnotationKey> = withContext(reading) {
+    override suspend fun ownAnnotations(): Set<AnnotationKey> = withContext(reading) {
         try {
             structure?.let(::ownAnnotations).orEmpty()
         } catch (_: IOException) {
@@ -52,13 +80,31 @@ class DocumentGuide(private val file: DocumentFile, password: String?, private v
         }
     }
 
-    /** Whether annotations can be written into the file: not into one whose tables don't say where everything is, nor into one protected in a way the app doesn't know. */
-    suspend fun canBeWritten(): Boolean = withContext(reading) { structure?.isSound == true }
+    override suspend fun canBeWritten(): Boolean = withContext(reading) { structure?.isSound == true }
 
-    /** Whether anybody has signed it electronically. */
-    suspend fun isSigned(): Boolean = withContext(reading) { guide?.isSigned() == true }
+    override suspend fun isSigned(): Boolean = withContext(reading) { guide?.isSigned() == true }
 
-    fun close() {
+    override fun close() {
         scope.launch(reading) { file.close() }
+    }
+}
+
+/** That of a DjVu. Its contents, links and what it says about itself aren't read yet (stage 7c), nor can it be printed (7d). [file] is this one's own, closed with it. */
+class DjvuDocumentGuide(private val file: DocumentFile) : DocumentGuide {
+    override suspend fun mayPrint(): Boolean = false
+
+    override suspend fun info(): DocumentInfo = DocumentInfo()
+
+    override suspend fun contents(): Contents = Contents.NONE
+
+    override suspend fun links(page: Int): List<PageLink> = emptyList()
+
+    /** Every page is judged as a scan (LOGIKA §5j, V8). */
+    override suspend fun pictures(page: Int): List<PageBox> = SCAN
+
+    override fun close() = file.close()
+
+    companion object {
+        val SCAN = listOf(PageBox(0.0, 0.0, 1.0, 1.0))
     }
 }

@@ -59,6 +59,8 @@
     <string name="error_empty">The file is empty.</string>
     <string name="error_not_supported">The app doesn’t support files of this type.</string>
     <string name="error_protection_unknown">The file has a type of protection the system doesn’t support.</string>
+    <string name="error_protected_djvu">The file is encrypted. The app doesn’t support such files.</string>
+    <string name="error_in_parts">The document is split into many files, and this one only lists them. The app opens documents saved in a single file.</string>
     <string name="error_password_unsupported">The file is password-protected. This phone can’t open such files.</string>
     <string name="error_access_ended">Access to the file has expired. Open it again in the app it came from, or choose a file from the phone.</string>
     <string name="error_file_went_away">The file is no longer available.</string>

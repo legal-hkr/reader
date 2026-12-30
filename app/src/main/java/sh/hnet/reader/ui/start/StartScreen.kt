@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import sh.hnet.reader.R
 import sh.hnet.reader.ReaderApplication
 import sh.hnet.reader.data.DocumentRecord
-import sh.hnet.reader.document.DOCUMENT_TYPES
+import sh.hnet.reader.document.DocumentFormat
 import sh.hnet.reader.ui.components.DestructiveButton
 import sh.hnet.reader.ui.components.DialogConfirmButton
 import sh.hnet.reader.ui.components.DialogDismissButton
@@ -136,7 +136,7 @@ fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) ->
                 else -> Documents(list, allDark, today, visits, ::open, ::remove, onClear = { clearing = true })
             }
         }
-        MainActionButton(R.drawable.ic_folder_open, stringResource(R.string.button_open_file), onClick = { picker.launch(DOCUMENT_TYPES) }, Modifier.align(Alignment.BottomCenter).mainActionPlace())
+        MainActionButton(R.drawable.ic_folder_open, stringResource(R.string.button_open_file), onClick = { picker.launch(DocumentFormat.TYPES) }, Modifier.align(Alignment.BottomCenter).mainActionPlace())
     }
 
     if (clearing) ClearHistoryDialog(app, messages, entries.orEmpty().size) { clearing = false }
@@ -150,7 +150,7 @@ fun StartScreen(messages: Messages, onOpenSettings: () -> Unit, onOpen: (Uri) ->
             // The same document takes this entry over by itself, wherever it is now (LOGIKA §5a, H1)
             onLocate = {
                 gone = null
-                picker.launch(DOCUMENT_TYPES)
+                picker.launch(DocumentFormat.TYPES)
             },
             onDismiss = { gone = null },
         )

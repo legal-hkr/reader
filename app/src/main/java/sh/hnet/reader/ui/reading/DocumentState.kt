@@ -47,12 +47,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import sh.hnet.reader.BuildConfig
+import sh.hnet.reader.document.DocumentFormat
 import sh.hnet.reader.document.DocumentGuide
 import sh.hnet.reader.document.DocumentSource
 import sh.hnet.reader.document.PageSize
 import sh.hnet.reader.document.PageText
 import sh.hnet.reader.document.TextSetter
 import sh.hnet.reader.document.pixels
+import sh.hnet.reader.document.showsAnnotations
 import sh.hnet.reader.pages.Contents
 import sh.hnet.reader.pages.Demand
 import sh.hnet.reader.pages.Frame
@@ -93,6 +95,11 @@ import sh.hnet.reader.ui.components.ErrorDetails
 @Stable
 class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount: Int, val firstSize: PageSize, private val saved: Place?, private val savedPage: Int?, private val engine: PageEngine, private val scope: CoroutineScope, dark: Boolean, margins: Margins?, private val opened: Long, texts: TextSetter) : PageEngine.Client {
     private val id = ids.incrementAndGet()
+
+    val format: DocumentFormat = source.format
+
+    /** Whether annotations can be added on this phone (LOGIKA §5i, A12) and to this kind of document (§5j, V11). */
+    val takesAnnotations: Boolean get() = format == DocumentFormat.PDF && showsAnnotations
 
     /** Another one once annotations were saved, or while some of the file are being changed: [renew]. */
     @Volatile
@@ -292,6 +299,9 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     private val measured: MutableSet<Int> = ConcurrentHashMap.newKeySet<Int>().apply { add(0) }
     private val skipped: MutableSet<Piece> = ConcurrentHashMap.newKeySet()
 
+    /** Pieces there was no memory for the first time. */
+    private val retried = HashSet<Piece>()
+
     // Sizes read but not told to the view yet
     private val sizes = HashMap<Int, Double>()
     private var firstPieceLogged = false
@@ -476,6 +486,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
             } catch (e: OutOfMemoryError) {
                 throw IllegalStateException(e)
             }
+            // The document may have left the screen, and its memory been given back, while its pages are still looked at
+            if (!active) source.trim()
             yield(ratio to pixels)
         })
         val print = withContext(Dispatchers.Default) { printOn(pixels) }
@@ -1055,7 +1067,7 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     /** On the screen: only then are pages drawn. */
     fun setActive(value: Boolean) {
         active = value
-        engine.wake()
+        if (value) engine.wake() else engine.post(::trim)
     }
 
     /**
@@ -1184,6 +1196,8 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
         return (soft + tiles + small).mapTo(HashSet()) { PictureKey(id, it) }
     }
 
+    override fun trim() = source.trim()
+
     override fun next(): Runnable? {
         val now = demand?.takeIf { active } ?: return null
         val visible = now.viewport.visiblePages()
@@ -1224,13 +1238,10 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
     private fun draw(piece: Piece, ratio: Double) {
         val began = SystemClock.elapsedRealtime()
         try {
-            val bitmap = try {
-                picture(piece, ratio)
-            } catch (_: OutOfMemoryError) {
-                // Once more with the memory of what isn't on the screen
-                engine.trim()
-                picture(piece, ratio)
-            }
+            // One step, then the engine asks again: the reader may be on another page by now
+            if (piece is Piece.Tile && source.refine(piece.page)) return
+            val bitmap = picture(piece, ratio)
+            retried -= piece
             bitmap.prepareToDraw()
             engine.pictures.put(PictureKey(id, piece), Picture(bitmap.asImageBitmap(), System.nanoTime()), bitmap.allocationByteCount.toLong())
             scope.launch {
@@ -1240,7 +1251,10 @@ class DocumentState(source: DocumentSource, guide: DocumentGuide, val pageCount:
         } catch (e: Exception) {
             failed(piece, e)
         } catch (e: OutOfMemoryError) {
-            failed(piece, e)
+            // The engine asks for it once more, with the memory of what isn't on the screen
+            engine.makeRoom()
+            if (!retried.add(piece)) failed(piece, e)
+            return
         }
         if (BuildConfig.DEBUG) logTime(piece, began)
     }

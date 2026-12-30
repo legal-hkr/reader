@@ -1,0 +1,105 @@
+package sh.hnet.reader.document
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import sh.hnet.reader.djvu.DecodedPages
+import sh.hnet.reader.djvu.DjvuFile
+import sh.hnet.reader.djvu.DjvuFormatException
+import sh.hnet.reader.djvu.PageDecoder
+import sh.hnet.reader.pages.Pixels
+import sh.hnet.reader.text.Box
+import sh.hnet.reader.text.Extract
+import sh.hnet.reader.text.SearchQuery
+
+/** A DjVu drawn by the app's own decoder (LOGIKA §5j). [file] stays open and the caller's. Throws a [DjvuFormatException] when it can't be read. */
+fun openDjvu(file: DocumentFile): DocumentSource {
+    val own = file.copy()
+    return try {
+        DjvuSource(own, DjvuFile.read(own))
+    } catch (e: Throwable) {
+        // Also when there is no memory for its directory
+        own.close()
+        throw e
+    }
+}
+
+private class DjvuSource(private val file: DocumentFile, private val document: DjvuFile) : DocumentSource {
+    private val pages = DecodedPages(PageDecoder(document, helpers, ::readJpeg), limit)
+    private var pixels = IntArray(0)
+
+    override val format: DocumentFormat get() = DocumentFormat.DJVU
+    override val pageCount: Int get() = document.pageCount
+
+    /** Of a page that doesn't say it nothing, as of one the system can't open. */
+    override fun size(page: Int): PageSize = try {
+        document.info(page).let { PageSize(it.shownWidth, it.shownHeight, it.resolution) }
+    } catch (_: DjvuFormatException) {
+        PageSize(0, 0)
+    }
+
+    override fun refine(page: Int): Boolean = pages.refine(page)
+
+    override fun draw(page: Int, bitmap: Bitmap, pageWidth: Int, pageHeight: Int, left: Int, top: Int) {
+        val wide = bitmap.width
+        val high = bitmap.height
+        if (pixels.size < wide * high) pixels = IntArray(wide * high)
+        pages.paint(page, pixels, wide, high, pageWidth, pageHeight, left, top)
+        bitmap.setPixels(pixels, 0, wide, 0, 0, wide, high)
+    }
+
+    override fun trim() {
+        pages.clear()
+        pixels = IntArray(0)
+    }
+
+    // The text of a page isn't read yet (stage 7c): every page is taken for a scan
+
+    override val givesText: Boolean get() = true
+
+    override fun lines(page: Int): List<Box> = emptyList()
+
+    override fun text(page: Int): Sequence<PageText?> = sequenceOf(PageText(size(page), emptyList()))
+
+    override fun letters(page: Int, from: Int, count: Int): IntArray? = null
+
+    override fun find(page: Int, query: SearchQuery): PageMatches = PageMatches(size(page), emptyList())
+
+    override fun hasText(page: Int): Boolean = false
+
+    override fun extract(page: Int, start: Int, query: SearchQuery): Extract = throw UnsupportedOperationException("No text was found here")
+
+    // It has no password to begin with
+    override fun writeWithoutPassword(target: ParcelFileDescriptor) = target.use { throw UnsupportedOperationException("No passwords in a DjVu") }
+
+    override fun close() {
+        trim()
+        file.close()
+    }
+
+    private companion object {
+        /** Two threads that help with the parts of a page, the same for all documents; without work they go away. */
+        val helpers by lazy { ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { Thread(it, "djvu").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) } }
+
+        /** Bytes of the pages kept: eight or more of a magazine, or two that are photographs all over. */
+        val limit: Long get() = (Runtime.getRuntime().maxMemory() / 3).coerceAtMost(96L shl 20)
+
+        /** As many pixels as the decoder shows of any picture. */
+        const val MOST_PIXELS = 10_000_000L
+
+        /** Null for what isn't a picture the system knows. */
+        fun readJpeg(bytes: ByteArray): Pixels? {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
+            options.inJustDecodeBounds = false
+            options.inSampleSize = 1
+            while (options.outWidth.toLong() * options.outHeight / options.inSampleSize / options.inSampleSize > MOST_PIXELS) options.inSampleSize *= 2
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+            return bitmap.pixels().also { bitmap.recycle() }
+        }
+    }
+}
