@@ -4,7 +4,7 @@ package sh.hnet.reader.pages
 data class Match(val page: Int, val start: Int)
 
 /**
- * What a search has found so far, numbered from where the reader is (LOGIKA §5g, W3): from character [start] of [page] to the end of the document, then from its beginning. A number is given only once all pages before are searched, so it never changes, in whatever order they come.
+ * What a search has found so far, numbered from where the reader is (LOGIKA §5g, W3): from character [start] of [page] to the end of the document, then from its beginning. A number is given only once all pages before are searched, so it never changes, in whatever order they come. These numbers are the way to go; what people see is a match's place in the document ([placeOf]).
  */
 class Findings(private val pageCount: Int, private val page: Int = 0, private val start: Int = 0) {
     private val found = arrayOfNulls<IntArray>(pageCount)
@@ -15,6 +15,18 @@ class Findings(private val pageCount: Int, private val page: Int = 0, private va
     private var counted = 0
 
     val size: Int get() = ends[counted]
+
+    /** How many of them stand before the reader's place: they have the last numbers. */
+    val before: Int get() = ends[counted] - ends[minOf(counted, pageCount - page)]
+
+    /** Where the match with a [number] stands among those found so far, in the document's order. */
+    fun placeOf(number: Int): Int = (number + before) % size
+
+    /** The number of the match at a [place] among those found so far. */
+    fun numberAt(place: Int): Int = (place - before).mod(size)
+
+    /** Whether the place of a match won't change any more: all before it are found. */
+    fun isPlaced(number: Int): Boolean = counted == stretches || number >= size - before || page == 0 && start == 0
 
     /** Where the matches on a page begin; null while it isn't searched. */
     fun on(page: Int): IntArray? = found[page]

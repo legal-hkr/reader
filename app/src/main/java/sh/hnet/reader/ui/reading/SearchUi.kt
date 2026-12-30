@@ -46,7 +46,9 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -138,13 +140,14 @@ fun SearchToolbar(search: DocumentSearch, onStep: (Int) -> Unit, onList: () -> U
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = modifier,
     ) {
-        StepButton(R.drawable.ic_keyboard_arrow_up, stringResource(R.string.tooltip_previous_match), found, search) { onStep(-1) }
+        StepButton(R.drawable.ic_keyboard_arrow_up, stringResource(R.string.tooltip_previous_match), found && search.canGoBack, search) { onStep(-1) }
         // The toolbar's own row begins at the top
         Row(Modifier.align(Alignment.CenterVertically).widthIn(min = COUNT_WIDTH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             if (search.isRunning) LoadingIndicator(Modifier.size(20.dp))
-            val number = search.current
+            val place = search.place
             val text = when {
-                number != null -> stringResource(R.string.label_number_of, number + 1, search.count)
+                // Until the pages before are searched only how many there are
+                place != null -> if (search.isPlaced) stringResource(R.string.label_number_of, place + 1, search.count) else search.count.toString()
                 search.query != null && !search.isRunning -> stringResource(R.string.msg_no_matches)
                 else -> null
             }
@@ -198,6 +201,9 @@ fun ScanCard(modifier: Modifier = Modifier) {
 /** So many matches before the current one are seen when the list opens. */
 private const val ROWS_BEFORE = 1
 
+/** So many rows may come in over the list for the grid still to find the one it stood at. */
+private const val KEYS_REACH = 100
+
 /** All the matches with the words around them (SPEC §6.9, board 10c), opened at the current one. A row is read only once it is seen: a document may have thousands. */
 @Composable
 fun ResultsSheet(search: DocumentSearch, onDismiss: () -> Unit) {
@@ -216,11 +222,19 @@ fun ResultsSheet(search: DocumentSearch, onDismiss: () -> Unit) {
     ) {
         Column {
             Text(stringResource(R.string.title_results, search.count), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp).semantics { heading() })
-            val list = rememberLazyGridState(((search.current ?: 0) - ROWS_BEFORE).coerceAtLeast(0))
+            val list = rememberLazyGridState(((search.place ?: 0) - ROWS_BEFORE).coerceAtLeast(0))
+            // Those found meanwhile in the pages before come in over the rows, which stay where they are: by their keys, but the grid looks for a key only nearby, and moving it ourselves stops a finger's scrolling
+            var above by remember { mutableIntStateOf(search.before) }
+            val before = search.before
+            SideEffect {
+                if (before - above > KEYS_REACH) list.requestScrollToItem(list.firstVisibleItemIndex + before - above, list.firstVisibleItemScrollOffset)
+                above = before
+            }
             Box {
                 LazyVerticalGrid(GridCells.Fixed(1), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(search.count) { number ->
-                        ResultRow(search, number) {
+                    items(search.count, key = { search[it].run { page.toLong() shl 32 or start.toLong() } }) { place ->
+                        val number = search.numberAt(place)
+                        ResultRow(search, place) {
                             if (!chosen) {
                                 chosen = true
                                 search.go(number)
@@ -237,17 +251,17 @@ fun ResultsSheet(search: DocumentSearch, onDismiss: () -> Unit) {
     }
 }
 
-private fun stringOfPage(search: DocumentSearch, number: Int): String = (search[number].page + 1).toString()
+private fun stringOfPage(search: DocumentSearch, place: Int): String = (search[place].page + 1).toString()
 
 @Composable
-private fun ResultRow(search: DocumentSearch, number: Int, onClick: () -> Unit) {
+private fun ResultRow(search: DocumentSearch, place: Int, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val match = search[number]
+    val match = search[place]
     val extract by produceState(search.extractRead(match), search, match) { value = value ?: search.extract(match) }
-    val isCurrent = number == search.current
+    val isCurrent = place == search.place
     SegmentedListItem(
         onClick = onClick,
-        shapes = groupShapes(number, search.count),
+        shapes = groupShapes(place, search.count),
         colors = settingsRowColors(if (isCurrent) colors.secondaryContainer else colors.surfaceContainerHigh),
         trailingContent = { Text((match.page + 1).toString(), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")) },
         modifier = Modifier.semantics { selected = isCurrent },

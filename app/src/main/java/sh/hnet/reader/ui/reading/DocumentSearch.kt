@@ -58,13 +58,31 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
 
     private var findings = Findings(pageCount)
 
-    /** How many matches have a number so far. */
+    /** How many matches are found so far. */
     var count by mutableIntStateOf(0)
         private set
 
-    /** The number of the match the reader is at, from 0; null while there is none. */
-    var current by mutableStateOf<Int?>(null)
+    /** How many of them stand before the place the search began at. */
+    var before by mutableIntStateOf(0)
         private set
+
+    /** The number of the match the reader is at, counted from where the search began; null while there is none. */
+    private var current by mutableStateOf<Int?>(null)
+
+    /** Where the match the reader is at stands among those found so far, from 0 and in the document's order; null while there is none. */
+    val place: Int?
+        get() {
+            // Asked of the state too: the same count may come from another place
+            val now = current
+            return if (now == null || count == 0 || before > count) null else findings.placeOf(now)
+        }
+
+    /** The place is final: the pages before are searched. */
+    var isPlaced by mutableStateOf(false)
+        private set
+
+    /** Whether the match before is known already: the pages before the reader's come last. */
+    val canGoBack: Boolean get() = current != null && !(isRunning && current == 0)
 
     private var chosen by mutableStateOf<Match?>(null)
 
@@ -198,6 +216,7 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
 
     private fun settle(isOver: Boolean) {
         count = findings.size
+        before = findings.before
         isRunning = query != null && !isOver
         if (current == null && count > 0) {
             current = 0
@@ -205,6 +224,7 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
             waits = !goes
             if (goes) aim = chosen
         }
+        isPlaced = current?.let(findings::isPlaced) == true
         if (isOver && query != null && count == 0 && blanks.isNotEmpty() && !isScan && !saidUnread) {
             saidUnread = true
             unread = blanks.size
@@ -215,14 +235,21 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
     /** To the next match, or by [by] of them, round the document. */
     fun step(by: Int) {
         val now = current ?: return
-        go(if (waits && by > 0) now else (now + by).mod(count))
+        val next = if (waits && by > 0) now else now + by
+        // Not round the document while the rest of it isn't searched
+        if (isRunning && next !in 0 until count) return
+        go(next.mod(count))
     }
+
+    /** The number of the match at a [place] of the list: the place moves on while pages before are searched, the number stays. */
+    fun numberAt(place: Int): Int = findings.numberAt(place)
 
     fun go(number: Int) {
         waits = false
         current = number
         chosen = findings[number]
         aim = chosen
+        isPlaced = findings.isPlaced(number)
     }
 
     /** The screen is on its way to [aim]. */
@@ -234,7 +261,8 @@ class DocumentSearch(private val document: DocumentState, private val opened: ()
         unread = null
     }
 
-    operator fun get(number: Int): Match = findings[number]
+    /** The match at a [place] of the list, which is in the document's order. */
+    operator fun get(place: Int): Match = findings[findings.numberAt(place)]
 
     /** Where a match is on its page; the page's beginning when that can't be told. */
     suspend fun placeOf(match: Match): PageBox {
